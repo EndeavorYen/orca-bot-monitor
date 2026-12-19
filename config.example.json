@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy to config.local.json (git-ignored) and edit. Every key is optional.",
+  "title": "Bot team monitor",
+  "language": "en",
+  "timezone": null,
+  "bots": ["Atlas", "Juno", "Orion", "Vega", "Lyra"],
+  "exclude_bots": [],
+  "orca_command": null,
+  "refresh_seconds": 300,
+  "thresholds": {
+    "spinning_hours": 2,
+    "stalled_worker_hours": 6,
+    "stale_planned_hours": 48,
+    "long_wait_hours": 72,
+    "failed_run_window_hours": 24
+  }
+}

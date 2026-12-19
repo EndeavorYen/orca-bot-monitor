@@ -1,0 +1,7 @@
+# Copy to .privacy-denylist (git-ignored). One term per line, matched
+# case-sensitively as a substring in every tracked file and commit message.
+# Lines starting with # are comments. Put your real bot names, product names,
+# internal hostnames and user names here. These are made-up examples:
+AcmeCorp
+acme-internal.example
+Project Bluebird

@@ -1,0 +1,10 @@
+# Local, private files: never commit.
+config.local.json
+.privacy-denylist
+out/
+*.local.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
