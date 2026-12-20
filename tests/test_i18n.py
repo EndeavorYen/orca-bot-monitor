@@ -25,7 +25,7 @@ from botmonitor.i18n import (LANGUAGES, STRINGS, Ref, Strings, browser_language,
                              pick_language, strings)
 from botmonitor.render import render_page, render_waiting_page
 from botmonitor.source import load_demo
-from tests.helpers import cfg, ev, item, snap, waiting, worker
+from tests.helpers import H, NOW, cfg, ev, item, snap, waiting, worker
 from tests.test_demo_output import TextCollector, fixture_strings, words
 from tests.test_redact import free_text
 
@@ -159,6 +159,9 @@ def coverage_snapshots():
     one = item(1, "needs_you", 0.2, links=[{"kind": "pr", "ref": "acme/web#7", "url": "https://example.test/acme/web/pull/7"}])
     yield snap([one]), cfg()                                                    # 1 thing, minutes old, has a link
     yield {**snap([]), "bots": [], "items": {}}, cfg()                          # no bots at all
+    two_helpers = item(30, "in_progress", 10, links=[worker("running", 12), worker("running", 11)])
+    once = [{"automationId": "a1", "scheduledFor": NOW - H, "status": "failed"}]
+    yield snap([two_helpers], runs=once, automations=[{"id": "a1", "name": "Sweep", "bot": {"botId": "b1"}}]), cfg()
     answered = [ev("e1", "made", 20), ev("e2", "status", 15, to="needs_you", frm="planned"),
                 ev("e3", "commented", 10, actor="owner", text="Option B", answers="e2"),
                 ev("e4", "status", 10, actor="owner", to="planned", frm="needs_you", cause="answer")]

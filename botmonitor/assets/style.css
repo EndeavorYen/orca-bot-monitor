@@ -48,7 +48,9 @@ h3{font-size:13px;margin:0 0 6px;color:var(--muted);font-weight:600}
 .live-dot{width:8px;height:8px;border-radius:50%;background:var(--light-ok);flex:none}
 .live-bad{color:var(--warn-fg)}
 .live-bad .live-dot{background:var(--light-warn)}
-.live-note{opacity:.8}
+.made{margin:2px 0 0;color:var(--muted);font-size:12px}
+/* --serve data that may be old: the answer and cards fade so nobody acts on them by mistake */
+.stale #inbox .answer,.stale #inbox .acts{opacity:.5;filter:grayscale(.7);transition:opacity .2s}
 main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .team{margin:0;font-weight:600;font-size:15px;overflow-wrap:anywhere}
 .desk:focus-visible,.tl button:focus-visible,.seg button:focus-visible,.go:focus-visible,.foot a:focus-visible,.back a:focus-visible,.fold summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -58,7 +60,7 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .answer h1{font-size:clamp(24px,5.5vw,34px);line-height:1.2;margin:0;text-wrap:balance;overflow-wrap:anywhere}
 .answer p{margin:6px 0 0;color:var(--fg);opacity:.85;font-size:14px}
 .acts{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
-.act-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center}
+.act-card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center}
 .act-card.first{border:2px solid var(--act-line);box-shadow:0 0 0 3px color-mix(in srgb,var(--act-line) 18%,transparent)}
 .act-card .body{display:flex;flex-direction:column;gap:2px;min-width:0}
 .act-card .kind{font-size:12px;font-weight:600;color:var(--bad-fg)}
@@ -68,7 +70,8 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:10px;background:var(--go-bg);color:var(--go-fg);font-weight:700;font-size:15px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .go:hover{filter:brightness(1.08)}
 .go.off{background:var(--muted-bg);color:var(--muted-fg);cursor:default}
-.copied{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--ok-fg);background:var(--ok-bg);border-radius:8px;padding:4px 10px;overflow-wrap:anywhere}
+/* the note sits over the bottom of the card, so nothing below it moves */
+.copied{position:absolute;left:8px;right:8px;bottom:8px;z-index:2;font-size:13px;font-weight:600;color:var(--ok-fg);background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok-fg) 30%,transparent);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .copied.bad{color:var(--warn-fg);background:var(--warn-bg)}
 .fold{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
 .fold summary{padding:12px 16px;font-size:15px;list-style:none;display:flex;align-items:center;gap:8px;min-height:44px}
@@ -91,8 +94,8 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .foot p{margin:4px 0}
 .foot a,.back a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}
 /* History and Office replace the inbox while they are open */
-.alt{display:none;padding:4px 16px 40px;max-width:1280px;margin:0 auto}
-.alt:target,[data-view=history] #history,[data-view=office] #office{display:block}
+.alt{display:none;padding:4px 16px 40px;max-width:792px;margin:0 auto}
+html:not(.js) .alt:target,[data-view=history] #history,[data-view=office] #office{display:block}
 [data-view=history] #inbox,[data-view=office] #inbox{display:none}
 .alt h2{font-size:18px;margin:0 0 8px}
 .back{margin:0}

@@ -24,10 +24,21 @@
     if (live) document.cookie = COOKIE + "=" + encodeURIComponent(v) + "; path=/; max-age=31536000; SameSite=Strict";
   }
 
+  // The rest of the address (?view=office, #history) goes along to the other
+  // language; only ?lang= is dropped, since the target page is that language.
+  function carry() {
+    var q = location.search.replace(/^\?/, "").split("&").filter(function (p) {
+      return p && !/^lang(?:=|$)/i.test(p);
+    }).join("&");
+    return (q ? "?" + q : "") + location.hash;
+  }
+
   // On the document, not the link: --serve swaps the header (and this link) in place.
   document.addEventListener("click", function (ev) {
     var a = ev.target.closest ? ev.target.closest("nav.langsw a[data-lang-to]") : null;
-    if (a) store(a.getAttribute("data-lang-to"));
+    if (!a) return;
+    store(a.getAttribute("data-lang-to"));
+    a.setAttribute("href", a.getAttribute("href").split(/[?#]/)[0] + carry());
   });
   if (live) return;
 
@@ -40,7 +51,7 @@
   }
   function go(code, keepQuery) {
     if (!code || code === cur || !has(alts, code)) return;
-    location.replace(alts[code] + (keepQuery ? location.search : "") + location.hash);
+    location.replace(alts[code] + (keepQuery ? location.search + location.hash : carry()));
   }
 
   var m = /[?&]lang=([^&#]*)/.exec(location.search);

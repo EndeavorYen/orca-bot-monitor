@@ -116,7 +116,7 @@ class DemoOutputTests(unittest.TestCase):
         text = "\n".join(collector.chunks)
         for word in ("worker", "dispatch", "precheck", "item", "空轉", "動靜", "放著沒動", "等太久", "排程失敗"):
             self.assertNotIn(word, text, word)
-        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解開", "回答", "歷史"):
+        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解除卡住", "回答", "歷史"):
             self.assertIn(phrase, text, phrase)
 
     def test_cards_list_what_needs_you_oldest_first(self):

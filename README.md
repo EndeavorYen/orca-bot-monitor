@@ -12,8 +12,8 @@ The page answers one question first: **does anything need me, and what do I do a
 
 From top to bottom:
 
-1. **The answer**: one large sentence, "3 things need you" or "Nothing needs you", with one line under it (how long the oldest has waited, how many things to keep an eye on, how many were done today).
-2. **One card per thing that needs you**, oldest wait first; the first card has a frame. Each card says what kind of thing it is (*Question for you*, *You decided, bot has not moved*, *Waiting on each other*), the task, the bot, one line of reason, and **one button**: *Answer*, *Nudge* or *Unblock*. When the task has a PR or web link, the button opens it. Otherwise it copies `orca bot item show <n>` and says "Copied" on the card. With `--redact` the button is only a label (no link, no command).
+1. **The answer**: one large sentence, "3 things need you" or "Nothing needs you", with one line under it (how long the oldest has waited, how many things to keep an eye on, how many were done today). A static file also says how long ago it was made; in live mode the page dims when its data may be stale.
+2. **One card per thing that needs you**, oldest wait first; the first card has a frame. Each card says what kind of thing it is (*Question for you*, *You decided, bot has not moved*, *Waiting on each other*), the task, the bot, one line of reason, and **one button**: *Answer*, *Nudge* or *Unblock*. When the task has a PR or web link, the button opens it. Otherwise the button says what it really does ("Answer: copy command"): it copies `orca bot item show <n>`, and the card tells you to paste it into a terminal. With `--redact` the button is only a label (no link, no command).
 3. **Keep an eye on (N)**, folded: bots that look stuck but nothing waits on you, one line of reason each.
 4. **Done today (N)**, folded.
 5. **Team**, folded: each bot with one status (*Needs you*, *Keep an eye on*, *Working*, *Waiting*, *No work*), what it is on now, and open / done-today counts.
@@ -179,7 +179,7 @@ python3 scripts/privacy_check.py --commits
 
 這是 Orca bot 團隊的本機工作進度監控頁。它透過 Orca CLI 只讀各 bot 的工作與定時檢查紀錄，產生一個自給自足的 HTML 檔。頁面不載入外部資源，離線也能開，只需要 Python 3 標準函式庫。
 
-- **一打開就回答「有沒有事要我做」**：最上面一句大字（「有 3 件事要你處理」或「沒有要你處理的事」）加一行補充；下面每件事一張卡片，等最久的在最上面、第一張加框；每張卡片一行原因和一個按鈕（回答／催一下／解開）。工作有 PR 或網址連結時按鈕直接打開它，沒有的話會複製 `orca bot item show <n>` 並在卡片上顯示「已複製」；`--redact` 時按鈕只是標籤。再往下是收合的「要留意（N）」「今天完成（N）」「團隊」，頁尾有「歷史」連結（舊的時間軸）。舊的辦公室畫面保留成彩蛋：網址加 `?view=office`。
+- **一打開就回答「有沒有事要我做」**：最上面一句大字（「有 3 件事要你處理」或「沒有要你處理的事」）加一行補充；下面每件事一張卡片，等最久的在最上面、第一張加框；每張卡片一行原因和一個按鈕（回答／催一下／解除卡住）。工作有 PR 或網址連結時按鈕直接打開它；沒有的話按鈕寫「回答：複製指令」這類字樣，會複製 `orca bot item show <n>`，並在卡片上提示貼到終端機執行；`--redact` 時按鈕只是標籤。再往下是收合的「要留意（N）」「今天完成（N）」「團隊」，頁尾有「歷史」連結（舊的時間軸）。舊的辦公室畫面保留成彩蛋：網址加 `?view=office`。
 - **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
 - **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉（原本頁面最下方的長說明已移到那裡）；每張卡片自帶一行原因。
 - **紀錄、方向與空轉（目前只在資料裡，畫面還沒顯示）**：每個 bot 的 14 天紀錄（完成／取消、PR 與 Orca 記下的 PR 狀態、取消原因、耗時）；方向只並列事實、不打分數（用途、進行中工作與「完成的定義」、最近 PR 集中在哪些 repo）；空轉三條規則 S1（24 小時內真的叫醒 agent ≥ 3 次但工作都沒動）、S2（同一個定時工作最近 3 次都失敗）、S3（同一件工作 48 小時內、最後一次狀態變更之後 ≥ 4 個分身結束且沒產出 PR；你在該工作上有任何動作就重新計算，不算進展）。門檻在 `thresholds` 的 `spin_runs`、`spin_failures`、`spin_attempts`、`spin_window_hours`。有監看的等待、等你回答、你暫停（只看 Planned）或 snooze、bot 暫停、`skipped_precheck` 都不算空轉；沒有監看的等待仍可能算進 S1。少於每 24 小時跑一次的定時工作可能不會觸發 S2。只讀 Orca，不呼叫 `gh`。

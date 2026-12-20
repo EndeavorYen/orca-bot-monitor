@@ -92,14 +92,14 @@ def signal_why(sig, t, th):
     if k == "mutual_wait":
         return t["why_mutual_wait"].format(b=sig["target"], d=sig["wait_days"])
     if k == "stalled_worker":
-        return t["why_stalled_worker"].format(n=sig.get("workers", 0), h=f"{h:.0f}")
+        return t("why_stalled_worker", n=sig.get("workers", 0), h=f"{h:.0f}")
     if k == "spinning":
         return t["why_spinning_lost" if sig.get("lost_worker") else "why_spinning"].format(h=f"{h:.0f}")
     if k == "stale_planned":
         return t["why_stale_planned"].format(d=f"{h / 24:.1f}")
     if k == "long_wait":
         return t["why_long_wait"].format(d=f"{h / 24:.1f}")
-    return t["why_failed_run"].format(n=sig.get("count", 1), h=th["failed_run_window_hours"])
+    return t("why_failed_run", n=sig.get("count", 1), h=th["failed_run_window_hours"])
 
 
 def tag(level, label, tip, icon=None, sm=False):
@@ -192,7 +192,20 @@ def card_reason(sig, t, th, redacted):
     return signal_why(sig, t, th)
 
 
+def item_number(value):
+    """A task number fit for the copy command: a positive whole number (int or digits), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        n = int(value.strip())
+        return n if n > 0 else None
+    return None
+
+
 def verb_button(sig, t, redacted):
+    """One button per card. A link opens it; otherwise the button says it copies a command, and does."""
     verb = t["verb_" + VERB[sig["kind"]]]
     work = sig["ref"]
     if redacted:
@@ -200,12 +213,14 @@ def verb_button(sig, t, redacted):
     if sig.get("link"):
         return (f'<a class="go" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'
                 f' aria-label="{e(t["verb_open"].format(verb=verb, w=work))}">{e(verb)} →</a>')
-    if sig.get("number") is None:
+    n = item_number(sig.get("number"))
+    if n is None:
         return f'<span class="go off">{e(verb)}</span>'
-    cmd = ITEM_COMMAND.format(n=int(sig["number"]))
-    return (f'<button type="button" class="go" data-copy="{e(cmd)}"'
-            f' data-copied="{e(t["copied"].format(cmd=cmd))}" data-copy-failed="{e(t["copy_failed"].format(cmd=cmd))}"'
-            f' aria-label="{e(t["verb_copy"].format(verb=verb, w=work))}">{e(verb)} →</button>')
+    cmd = ITEM_COMMAND.format(n=n)
+    return (f'<button type="button" class="go copy" data-copy="{e(cmd)}"'
+            f' data-copied="{e(t["copied"].format(cmd=cmd, w=work))}"'
+            f' data-copy-failed="{e(t["copy_failed"].format(cmd=cmd, w=work))}"'
+            f' aria-label="{e(t["verb_copy"].format(verb=verb, w=work))}">{e(t["verb_copy_label"].format(verb=verb))}</button>')
 
 
 def render_answer(model, t, cards):
@@ -480,7 +495,7 @@ def render_timeline(model, t, clock):
 
 # ---------------------------------------------------------------- page
 
-LIVE_STRING_KEYS = ("live_age", "live_sec", "live_min", "live_loading", "live_error", "live_nodata", "live_offline", "live_note")
+LIVE_STRING_KEYS = ("live_age", "live_sec", "live_min", "live_loading", "live_error", "live_nodata", "live_offline")
 LIVE_STATE_SLOT = 'data-state=""'
 
 
@@ -489,8 +504,7 @@ def render_live_bar(t, live):
     attrs = "".join(f' data-{k.replace("_", "-")}="{e(t[k])}"' for k in LIVE_STRING_KEYS)
     return (f'<div id="live" class="live" role="status" aria-live="polite" data-poll="{int(live["poll"])}"'
             f' data-ttl="{int(live["ttl"])}" {LIVE_STATE_SLOT}{attrs}>'
-            f'<span class="live-dot" aria-hidden="true"></span><span class="live-text">{e(t["live_loading"])}</span>'
-            f'<span class="live-note">{e(t["live_note"].format(ttl=int(live["ttl"])))}</span></div>')
+            f'<span class="live-dot" aria-hidden="true"></span><span class="live-text">{e(t["live_loading"])}</span></div>')
 
 
 LANG_STORE_KEY = "orca-bot-monitor.lang"
@@ -532,6 +546,12 @@ def render_waiting_page(language, title, live):
         f'<div id="tip" role="status" hidden></div><script>{_asset("app.js")}</script></body></html>')
 
 
+def render_made_ago(model, t):
+    """Static files: "made 3 h ago", filled in by the browser from the time the page was made."""
+    fmts = "".join(f' data-{k.replace("_", "-")}="{e(t[k])}"' for k in ("ago_min", "ago_h", "ago_d", "made_ago"))
+    return f'<p class="made" data-at="{int(model["now"])}"{fmts} hidden></p>'
+
+
 def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
     """``live`` (``{"poll": s, "ttl": s}``) switches to ``--serve`` mode: no meta refresh, a live status line.
 
@@ -564,7 +584,7 @@ def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
         f'<meta name="color-scheme" content="light dark"><title>{e(title)}</title>'
         f'<style>{_asset("style.css")}</style>{switch_css}</head><body>'
         f'<header class="top"><div class="titles">{switch}<p class="team">{e(title)}</p>'
-        f'<p class="sub">{e(" · ".join(notes))}</p></div></header>'
+        f'<p class="sub">{e(" · ".join(notes))}</p>{"" if live else render_made_ago(model, t)}</div></header>'
         f'{render_live_bar(t, live) if live else ""}'
         f'<main id="inbox">{render_inbox(model, t, clock)}</main>{alt}<div id="tip" role="status" hidden></div>'
         f'{switch_js}<script>{_asset("app.js")}</script></body></html>')

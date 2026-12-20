@@ -77,13 +77,31 @@ class CardTest(unittest.TestCase):
 
     def test_question_is_the_reason_and_button_copies_the_command(self):
         s = snap([item(7, "needs_you", 2, question={"text": "LRU or TTL?"})])
-        for lang, verb, copied in (("en", "Answer", "Copied: orca bot item show 7"), ("zh-TW", "回答", "已複製：orca bot item show 7")):
+        # The button says it copies a command; both messages say to paste it into a terminal.
+        cases = (("en", "Answer: copy command", "Copied orca bot item show 7. Paste it into a terminal to open task 7.",
+                  "Could not copy. Paste this into a terminal to open task 7: orca bot item show 7"),
+                 ("zh-TW", "回答：複製指令", "已複製 orca bot item show 7，貼到終端機執行就能打開工作 7。",
+                  "無法自動複製。請把這行貼到終端機執行，打開工作 7：orca bot item show 7"))
+        for lang, label, copied, failed in cases:
             page = inbox(page_for(s, lang=lang))
             self.assertIn('<span class="why">LRU or TTL?</span>', page)
             self.assertIn('data-copy="orca bot item show 7"', page)
             self.assertIn(f'data-copied="{copied}"', page)
-            self.assertRegex(page, rf'<button type="button" class="go"[^>]*>{verb} →</button>')
+            self.assertIn(f'data-copy-failed="{failed}"', page)
+            self.assertRegex(page, rf'<button type="button" class="go copy"[^>]*>{label}</button>')
             self.assertIn('class="copied" role="status"', page)
+
+    def test_bad_numbers_never_crash_and_get_no_command(self):
+        from botmonitor.render import item_number
+        self.assertEqual([item_number(v) for v in (12, "12", " 9 ")], [12, 12, 9])
+        for bad in ("12abc", 1.5, True, False, 0, -3, "", None, "１２", [12]):
+            self.assertIsNone(item_number(bad), repr(bad))
+        model = analyze(snap([item(7, "needs_you", 2)]), cfg())
+        for bad in ("12abc", 1.5, True):
+            model["act"][0]["number"] = bad
+            page = inbox(render_page(model))
+            self.assertNotIn("data-copy=", page, repr(bad))
+            self.assertIn('class="go off"', page)
 
     def test_link_on_the_item_wins_over_the_command(self):
         links = [{"kind": "pr", "ref": "acme/web#7", "url": "https://example.test/acme/web/pull/7"}]
@@ -93,6 +111,15 @@ class CardTest(unittest.TestCase):
         plain_url = [{"kind": "url", "url": "https://example.test/doc"}]
         self.assertIn('href="https://example.test/doc"', page_for(snap([item(8, "needs_you", 2, links=plain_url)])))
 
+    def test_links_with_control_characters_or_no_host_are_rejected(self):
+        from botmonitor.analyze import Redactor, item_link
+        red = Redactor(False)
+        for url in ("https://ex\x00ample.test/x", "https://example.test/\x01", "https:///nohost", "http://",
+                    "https://exa mple.test", "ftp://example.test/x", "//example.test/x"):
+            self.assertIsNone(item_link({"links": [{"kind": "url", "url": url}]}, red), repr(url))
+        self.assertEqual(item_link({"links": [{"kind": "url", "url": " https://example.test/a "}]}, red),
+                         "https://example.test/a")
+
     def test_only_web_links_are_used(self):
         bad = [{"kind": "url", "url": "javascript:alert(1)"}, {"kind": "pr", "ref": "acme/web#7"}]
         page = inbox(page_for(snap([item(7, "needs_you", 2, links=bad)])))
@@ -101,8 +128,21 @@ class CardTest(unittest.TestCase):
 
     def test_three_verbs(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for verb in ("Nudge →", "Unblock →", "Answer →"):
+        for verb in ("Nudge: copy command", "Unblock: copy command", "Answer: copy command"):
             self.assertIn(verb, page)
+        zh = inbox(render_page(analyze(load_demo(), cfg()), lang="zh-TW"))
+        for verb in ("催一下：複製指令", "解除卡住：複製指令", "回答：複製指令"):
+            self.assertIn(verb, zh)
+        self.assertNotIn("解開", zh)
+
+    def test_reasons_use_plain_words_and_count_forms(self):
+        for lang in LANGS:
+            page = inbox(render_page(analyze(load_demo(), cfg()), lang=lang))
+            for bad in ("(s)", "helper(s)", "error(s)"):
+                self.assertNotIn(bad, page)
+        page = inbox(render_page(analyze(load_demo(), cfg())))
+        self.assertIn("1 helper is working, but there is no update for 8 h", page)
+        self.assertIn("Failed 5 times in the last 24 h", page)
 
     def test_200_char_title_is_clipped(self):
         long_title = "Refactor " + "x" * 191
@@ -156,6 +196,13 @@ class RedactTest(unittest.TestCase):
                 self.assertNotRegex(page, rf"(?:task|工作) {n}\b")
             self.assertIn("task #" if lang == "en" else "工作 #", inbox(page))
 
+    def test_redacted_model_keeps_no_task_number(self):
+        model = analyze(load_demo(), cfg(), redact=True)
+        sigs = model["act"] + model["warn"] + model["info"]
+        self.assertTrue(sigs)
+        self.assertEqual({s.get("number") for s in sigs}, {None})
+        self.assertEqual({s.get("link") for s in sigs}, {None})
+
     def test_wait_note_and_question_never_appear(self):
         q = item(5, "needs_you", 2, question={"text": "SECRET-QUESTION"})
         answered = [ev("e1", "made", 100), ev("e2", "status", 90, to="needs_you", frm="planned"),
@@ -200,6 +247,61 @@ class ViewsTest(unittest.TestCase):
         self.assertIn('<section id="office" class="alt"', page)
         self.assertNotRegex(page, r'href="[^"]*view=office')
         self.assertNotIn('role="tab"', page)
+
+
+class HeaderTest(unittest.TestCase):
+    def test_static_page_says_how_long_ago_it_was_made(self):
+        model = analyze(load_demo(), cfg())
+        for lang, word in (("en", "This page was made {ago}"), ("zh-TW", "這個頁面是 {ago}產生的")):
+            page = render_page(model, lang=lang)
+            self.assertIn(f'<p class="made" data-at="{model["now"]}"', page)
+            self.assertIn(f'data-made-ago="{word}"', page)
+            self.assertNotIn('class="made"', render_page(model, lang=lang, live=LIVE))  # live mode has its own line
+
+    def test_live_bar_is_only_the_freshness_line(self):
+        page = render_page(analyze(load_demo(), cfg()), live=LIVE)
+        bar = re.search(r'<div id="live".*?</div>', page, re.S).group(0)
+        self.assertNotIn("live-note", bar)
+        self.assertNotIn("at most once", page)
+
+
+class OldViewsPinnedTest(unittest.TestCase):
+    """Office and Timeline keep their old render for now. ``tests/golden/{office,timeline}-<lang>.html``
+    is the inner HTML of those two tab panels cut out of the PR-1 goldens (commit 6a14431,
+    demo data), so any change to the two views shows up here."""
+
+    def test_office_and_timeline_unchanged_since_pr1(self):
+        from botmonitor.i18n import localize, strings
+        from botmonitor.render import Clock, render_office, render_timeline
+        built = monitor.build_model(demo_args())
+        here = os.path.dirname(os.path.abspath(__file__))
+        for lang in LANGS:
+            t = strings(lang)
+            model = localize(built["model"], t)
+            clock = Clock(model["now"], model.get("timezone"), t)
+            page = monitor.render_for(built, lang, demo=True)
+            for name, html in (("office", render_office(model, t, clock)), ("timeline", render_timeline(model, t, clock))):
+                with open(os.path.join(here, "golden", f"{name}-{lang}.html"), encoding="utf-8") as fh:
+                    want = fh.read().replace("\r\n", "\n")
+                self.assertEqual(html, want, f"{name} {lang}")
+                self.assertIn(f'<div id="panel-{name}">{want}</div>', page)
+
+
+class LiveSwapPartsTest(unittest.TestCase):
+    """app.js swaps these parts in live mode; each must be one element the page really has."""
+
+    def test_parts_match_rendered_ids(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "botmonitor", "assets", "app.js"), encoding="utf-8") as fh:
+            js = fh.read()
+        parts = json.loads(re.search(r"var PARTS = (\[[^\]]*\]);", js).group(1))
+        self.assertEqual(parts, ["header.top", "#inbox", "#panel-office", "#panel-timeline"])
+        page = render_page(analyze(load_demo(), cfg()), live=LIVE)
+        self.assertEqual(page.count('<header class="top">'), 1)
+        for sel in parts[1:]:
+            self.assertEqual(page.count(f'id="{sel[1:]}"'), 1, sel)
+        for fold in ("sec-attention", "sec-done", "sec-team"):  # open folds are restored by these ids
+            self.assertEqual(page.count(f'id="{fold}"'), 1, fold)
 
 
 class PseudoTest(unittest.TestCase):
@@ -280,19 +382,106 @@ class FirstScreenBrowserTest(unittest.TestCase):
             # The copy button says so on the card.
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["clipboard-read", "clipboard-write"])
             page = ctx.new_page()
-            page.goto("file:///" + os.path.join(tmp, "en.html").replace("\\", "/"))
+            base = "file:///" + os.path.join(tmp, "en.html").replace("\\", "/")
+            page.goto(base)
+            second = page.locator(".act-card:nth-child(2) .go")
+            before = second.bounding_box()["y"]
             page.click(".act-card.first .go")
             note = page.locator(".act-card.first .copied")
             note.wait_for(state="visible", timeout=3000)
-            self.assertIn("orca bot item show", note.inner_text())
-            # History opens from the footer; office only from ?view=office.
+            self.assertIn("Paste it into a terminal", note.inner_text())
+            self.assertEqual(second.bounding_box()["y"], before, "the note must not push the next card down")
+            # Static file: "made ... ago" is filled in by the browser.
+            self.assertIn("This page was made", page.locator("p.made").inner_text())
+            # History opens from the footer; extra hash parts do not break it; office only from ?view=office.
             page.click('.foot a[href="#history"]')
             page.wait_for_function("document.documentElement.getAttribute('data-view') === 'history'", timeout=3000)
             self.assertTrue(page.locator("#history").is_visible())
             self.assertFalse(page.locator("#inbox").is_visible())
-            page.goto("file:///" + os.path.join(tmp, "en.html").replace("\\", "/") + "?view=office")
+            x_hist = page.locator("#h-history").bounding_box()["x"]
+            self.assertAlmostEqual(x_hist, page.locator("p.team").bounding_box()["x"], delta=1)
+            page.goto(base + "#history&7d")
+            self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-view')"), "history")
+            page.goto(base + "?view=office")
             self.assertTrue(page.locator("#office").is_visible())
+            self.assertFalse(page.locator("#inbox").is_visible())
             browser.close()
+
+    def test_language_switch_keeps_the_view(self):
+        from playwright.sync_api import sync_playwright
+        built = monitor.build_model(demo_args())
+        names = monitor.static_names("index.html", "en")
+        with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
+            for lang, name in names.items():
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as fh:
+                    fh.write(monitor.render_for(built, lang, demo=True, names=names))
+            base = "file:///" + tmp.replace("\\", "/") + "/"
+            browser = p.chromium.launch()
+            page = browser.new_page()
+            page.goto(base + "index.html?view=office")
+            page.click("nav.langsw a")
+            page.wait_for_url("**/index.zh-TW.html?view=office")
+            self.assertTrue(page.locator("#office").is_visible())
+            page.goto(base + "index.zh-TW.html#history")
+            page.click("nav.langsw a")
+            page.wait_for_url("**/index.html#history")
+            self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-view')"), "history")
+            # The remembered choice (English) redirects and keeps the view as well.
+            page.goto(base + "index.zh-TW.html?view=office#x")
+            page.wait_for_url("**/index.html?view=office#x")
+            browser.close()
+
+    def test_live_swap_keeps_folds_note_and_focus_and_stale_dims(self):
+        from playwright.sync_api import sync_playwright
+        demo = load_demo()
+        calm = json.loads(json.dumps(demo))
+        state = {"snap": demo, "fail": None}
+
+        def build():
+            if state["fail"]:
+                raise RuntimeError(state["fail"])
+            model = analyze(state["snap"], cfg())
+            return {"model": model, "refresh": 0, "configured": None}
+
+        live = {"poll": 2, "ttl": 1}
+        cache = serve.PageCache(build, ttl=0, render=lambda built, lang: monitor.render_for(built, lang, demo=True, live=live),
+                                pick=lambda requested, accept, chosen=None: "en")
+        server = serve.make_server(cache, lambda lang: render_waiting_page(lang, None, live), port=0)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch()
+                ctx = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+                page = ctx.new_page()
+                page.goto(f"http://127.0.0.1:{port}/en/")
+                page.click("#sec-done > summary")
+                q = 'button[data-copy="orca bot item show 127"]'  # the question card stays after the next read
+                page.focus(q)
+                page.keyboard.press("Enter")
+                page.locator(".act-card", has=page.locator(q)).locator(".copied").wait_for(state="visible", timeout=3000)
+                # Next read: the "Keep an eye on" fold disappears, so position-based restore would open the wrong one.
+                for items in calm["items"].values():
+                    for i in items:
+                        if i["status"] in ("planned", "waiting") or (i["status"] == "in_progress" and i.get("links")):
+                            i["status"] = "done"
+                calm["runs"] = []
+                state["snap"] = calm
+                page.wait_for_function("!document.getElementById('sec-attention')", timeout=15000)
+                self.assertTrue(page.evaluate("document.getElementById('sec-done').open"))
+                self.assertFalse(page.evaluate("document.getElementById('sec-team').open"))
+                self.assertTrue(page.locator(".act-card", has=page.locator(q)).locator(".copied").is_visible())
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('data-copy')"), "orca bot item show 127")
+                # The server stops answering: the answer and the cards fade.
+                server.shutdown()
+                server.server_close()
+                page.wait_for_function("document.documentElement.classList.contains('stale')", timeout=15000)
+                page.wait_for_timeout(500)  # let the fade finish
+                for sel in (".answer", ".acts"):
+                    self.assertLess(float(page.evaluate(f"getComputedStyle(document.querySelector('{sel}')).opacity")), 1, sel)
+                browser.close()
+        finally:
+            server.server_close()
 
 
 if __name__ == "__main__":

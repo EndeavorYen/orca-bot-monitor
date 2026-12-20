@@ -20,6 +20,7 @@ so one Orca read can be rendered in every language.
 import datetime
 import re
 from collections import Counter
+from urllib.parse import urlsplit
 
 from . import history, rules
 from .i18n import Ref
@@ -88,7 +89,21 @@ def _activity(item):
     return item.get("lastActivityAt") or item.get("updatedAt") or item.get("createdAt") or 0
 
 
-WEB_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+WEB_URL_RE = re.compile(r"https?://[^\s\"'<>\x00-\x1f\x7f]+")
+
+
+def _web_url(value):
+    """``value`` when it is a plain http(s) URL with a host, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not WEB_URL_RE.fullmatch(value):
+        return None
+    try:
+        host = urlsplit(value).hostname
+    except ValueError:
+        return None
+    return value if host else None
 
 
 def item_link(item, red):
@@ -110,8 +125,9 @@ def item_link(item, red):
         else:
             continue
         for value in values:
-            if isinstance(value, str) and WEB_URL_RE.fullmatch(value.strip()):
-                found.append((rank, len(found), value.strip()))
+            url = _web_url(value)
+            if url:
+                found.append((rank, len(found), url))
                 break
     return min(found)[2] if found else None
 
@@ -316,7 +332,8 @@ def _analyze_bot(bot, items, snap, ctx):
         evs = ctx["events"].get(item.get("uid")) or []
         blocker, blocker_bot = _blocker(item, wait_text, bot["name"], ctx)
         base = {"ref": red.item_ref(item), "title": red.item_title(item), "status": status, "at": act,
-                "idle_hours": round(idle_h, 1), "uid": item.get("uid"), "number": item.get("number"),
+                "idle_hours": round(idle_h, 1), "uid": item.get("uid"),
+                "number": None if red.enabled else item.get("number"),
                 "link": item_link(item, red)}
         row = {**base, "blocker": blocker, "blocker_bot": blocker_bot, "bot": bot["name"],
                "wait_since": wait.get("at") or act, "note": red.note(wait_text), "live": len(live)}
