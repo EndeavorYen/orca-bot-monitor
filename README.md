@@ -173,7 +173,9 @@ python3 scripts/privacy_check.py --commits
 - `botmonitor/render.py`, `office.py`, `assets/`: the HTML, the pixel sprites, the CSS and JS
 - `botmonitor/serve.py`: `--serve` mode, the local server and the rate-limited page cache
 - `scripts/screenshots.py`: screenshots of each view with headless Chrome or Chromium (`--mobile`, `--dark`)
-- `tests/`: unittest suites for every signal rule, redaction, demo output and the privacy check
+- `demo/usage/`: a made-up fixture with the shapes of agent session logs (Claude Code, Codex) and of the Orca dispatch rows, for the token usage reader that later versions add; `shapes.json` lists the fields the reader relies on (see [`demo/usage/README.md`](demo/usage/README.md))
+- `scripts/usage_shape_check.py`: checks this machine's real logs and Orca data against `demo/usage/shapes.json`, read-only; prints only field names and counts (`--orca-cli`, `--orca-internal`)
+- `tests/`: unittest suites for every signal rule, redaction, demo output, the privacy check and the usage fixture's shapes
 
 ## 繁體中文說明
 

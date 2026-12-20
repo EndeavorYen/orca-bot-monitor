@@ -1,0 +1,84 @@
+{
+  "_comment": "Synthetic rows in the shape of Orca's internal, undocumented SQLite tables (read-only, opt-in, experimental). Tests build temporary databases from these rows so they can drop a database, a table or a column. Only the columns the usage reader needs are listed. Every id, path and time is made up.",
+  "orchestration.db": {
+    "dispatch_contexts": {
+      "columns": ["id", "task_id", "status", "dispatched_at", "completed_at", "assignee_orca_session_id"],
+      "rows": [
+        ["ctx_fxe1", "task_fxe1", "completed", "2031-03-04 09:00:00", "2031-03-04 09:30:00", "oa000005-0000-4000-8000-000000000005"],
+        ["ctx_fxa1", "task_fxa1", "completed", "2031-03-04 10:00:00", "2031-03-04 11:00:00", "oa000001-0000-4000-8000-000000000001"],
+        ["ctx_fxb1", "task_fxb1", "completed", "2031-03-04 12:00:00", "2031-03-04 12:30:00", "oa000002-0000-4000-8000-000000000002"],
+        ["ctx_fxb2", "task_fxb2", "completed", "2031-03-04 13:00:00", "2031-03-04 13:30:00", "oa000002-0000-4000-8000-000000000002"],
+        ["ctx_fxb3", "task_fxb3", "completed", "2031-03-04 14:00:00", "2031-03-04 14:30:00", "oa000002-0000-4000-8000-000000000002"],
+        ["ctx_fxc1", "task_fxc1", "completed", "2031-03-04 15:00:00", "2031-03-04 16:00:00", "oa000003-0000-4000-8000-000000000003"],
+        ["ctx_fxc2", "task_fxc2", "dispatched", "2031-03-04 16:30:00", null, "oa000003-0000-4000-8000-000000000003"]
+      ]
+    },
+    "worker_dispatches": {
+      "columns": ["dispatch_id", "state", "worktree_id", "created_at", "updated_at"],
+      "rows": [
+        ["ctx_fxe1", "exited", "fxrepo03-0000-4000-8000-000000000003::/srv/fx/wt-epsilon", "2031-03-04 09:00:00", "2031-03-04T09:30:00.000Z"],
+        ["ctx_fxa1", "exited", "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-alpha", "2031-03-04 10:00:00", "2031-03-04T11:00:00.000Z"],
+        ["ctx_fxb1", "exited", "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "2031-03-04 12:00:00", "2031-03-04T12:30:00.000Z"],
+        ["ctx_fxb2", "exited", "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "2031-03-04 13:00:00", "2031-03-04T13:30:00.000Z"],
+        ["ctx_fxb3", "exited", "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "2031-03-04 14:00:00", "2031-03-04T14:30:00.000Z"],
+        ["ctx_fxc1", "exited", "fxrepo02-0000-4000-8000-000000000002::/srv/fx/wt-gamma", "2031-03-04 15:00:00", "2031-03-04T16:00:00.000Z"],
+        ["ctx_fxc2", "running", "fxrepo02-0000-4000-8000-000000000002::/srv/fx/wt-gamma", "2031-03-04 16:30:00", "2031-03-04T16:30:00.000Z"]
+      ]
+    }
+  },
+  "bot-work.sqlite": {
+    "bot_work": {
+      "columns": ["id", "bot_id", "source", "task_id", "dispatch_id", "created_at", "closed_at", "close_reason"],
+      "rows": [
+        ["bw-fx-1", "b-fx1", "item", "task_fxe1", "ctx_fxe1", 1930381200000, 1930383000000, "done"],
+        ["bw-fx-2", "b-fx1", "item", "task_fxa1", "ctx_fxa1", 1930384800000, 1930388400000, "done"],
+        ["bw-fx-3", "b-fx2", "item", "task_fxb1", "ctx_fxb1", 1930392000000, 1930393800000, "done"],
+        ["bw-fx-4", "b-fx2", "item", "task_fxb2", "ctx_fxb2", 1930395600000, 1930397400000, "done"],
+        ["bw-fx-5", "b-fx2", "item", "task_fxb3", "ctx_fxb3", 1930399200000, 1930401000000, "done"],
+        ["bw-fx-6", "b-fx3", "item", "task_fxc1", "ctx_fxc1", 1930402800000, 1930406400000, "done"],
+        ["bw-fx-7", "b-fx3", "item", "task_fxc2", "ctx_fxc2", 1930408200000, null, null]
+      ]
+    }
+  },
+  "bot-items.sqlite": {
+    "item_links": {
+      "columns": ["item_uid", "kind", "ref", "added_event"],
+      "rows": [
+        ["fx-item-0", "dispatch", "ctx_fxe1", 1],
+        ["fx-item-1", "dispatch", "ctx_fxa1", 2],
+        ["fx-item-2", "dispatch", "ctx_fxb1", 1],
+        ["fx-item-3", "dispatch", "ctx_fxb2", 1],
+        ["fx-item-3", "dispatch", "ctx_fxb3", 4],
+        ["fx-item-4", "dispatch", "ctx_fxc1", 1],
+        ["fx-item-4", "dispatch", "ctx_fxc2", 3]
+      ]
+    }
+  },
+  "agent-session-domain.db": {
+    "agent_session_records": {
+      "columns": ["session_id", "record_json"],
+      "rows": [
+        ["oa000005-0000-4000-8000-000000000005", {"schemaVersion": 1, "sessionId": "oa000005-0000-4000-8000-000000000005", "provider": "claude",
+          "providerHandleChain": [
+            {"linkId": "fx-link-5a", "origin": "launch", "observedAt": 1930381201000, "mintedAtFence": 1,
+             "handle": {"provider": "claude", "sessionId": "sa000003-0000-4000-8000-000000000003", "leafUuid": "fx-e-0002"}}]}],
+        ["oa000001-0000-4000-8000-000000000001", {"schemaVersion": 1, "sessionId": "oa000001-0000-4000-8000-000000000001", "provider": "claude",
+          "providerHandleChain": [
+            {"linkId": "fx-link-1a", "origin": "launch", "observedAt": 1930384801000, "mintedAtFence": 1,
+             "handle": {"provider": "claude", "sessionId": "sa000001-0000-4000-8000-000000000001", "leafUuid": "fx-u-0010"}}]}],
+        ["oa000002-0000-4000-8000-000000000002", {"schemaVersion": 1, "sessionId": "oa000002-0000-4000-8000-000000000002", "provider": "claude",
+          "providerHandleChain": [
+            {"linkId": "fx-link-2a", "origin": "launch", "observedAt": 1930392001000, "mintedAtFence": 1,
+             "handle": {"provider": "claude", "sessionId": "sa000002-0000-4000-8000-000000000002", "leafUuid": "fx-b-0008"}},
+            {"linkId": "fx-link-2b", "origin": "clear", "observedAt": 1930399800000, "mintedAtFence": 2,
+             "handle": {"provider": "claude", "sessionId": "sb000002-0000-4000-8000-00000000002b", "leafUuid": "fx-c-0003"}}]}],
+        ["oa000003-0000-4000-8000-000000000003", {"schemaVersion": 1, "sessionId": "oa000003-0000-4000-8000-000000000003", "provider": "codex",
+          "providerHandleChain": [
+            {"linkId": "fx-link-3a", "origin": "launch", "observedAt": 1930402801000, "mintedAtFence": 1,
+             "handle": {"transport": "fx", "agent": "codex", "nativeId": "cx000001-0000-4000-8000-000000000001", "resumeCursor": null}},
+            {"linkId": "fx-link-3b", "origin": "fork", "observedAt": 1930409400000, "mintedAtFence": 2,
+             "handle": {"transport": "fx", "agent": "codex", "nativeId": "cx000002-0000-4000-8000-000000000002", "resumeCursor": null}}]}]
+      ]
+    }
+  }
+}
