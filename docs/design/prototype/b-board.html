@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Option B · Team board</title>
+<style>
+  :root { --bg:#eef1f5; --card:#fff; --ink:#18202c; --mute:#5b6576; --line:#dde2e9;
+          --act:#d6453d; --act-bg:#fdecea; --warn:#b7791f; --warn-bg:#fdf3e1; --ok:#2f8f5b; --ok-bg:#e6f5ec; --idle:#8a94a6; --idle-bg:#eef0f3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10131a; --card:#1a1f29; --ink:#e8ebf1; --mute:#9aa3b3; --line:#2a313d;
+            --act:#ff6b61; --act-bg:#3b1d1b; --warn:#f0b54a; --warn-bg:#3a2e17; --ok:#4cc386; --ok-bg:#15301f; --idle:#7d8698; --idle-bg:#222833; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:1180px; margin:0 auto; padding:16px; }
+  header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header .team { font-weight:700; }
+  header .meta { color:var(--mute); font-size:13px; flex:1 1 auto; min-width:0; }
+  .lang { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:6px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  .banner { margin:14px 0; display:flex; flex-wrap:wrap; gap:10px; }
+  .pill { flex:1 1 180px; border-radius:14px; padding:14px 16px; background:var(--card); border:1px solid var(--line); cursor:pointer; text-align:left; font:inherit; color:inherit; }
+  .pill .n { font-size:34px; font-weight:800; line-height:1; display:block; }
+  .pill .l { font-weight:600; }
+  .pill.act { background:var(--act-bg); border:2px solid var(--act); } .pill.act .n { color:var(--act); }
+  .pill.check .n { color:var(--warn); } .pill.working .n { color:var(--ok); } .pill.free .n { color:var(--idle); }
+  .pill[aria-pressed="true"] { outline:3px solid var(--ink); outline-offset:2px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px,1fr)); gap:12px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:8px; border-top:6px solid var(--idle); }
+  .tile.act { border-top-color:var(--act); } .tile.check { border-top-color:var(--warn); } .tile.working { border-top-color:var(--ok); }
+  .tile .top { display:flex; align-items:center; gap:10px; }
+  .face { width:44px; height:44px; flex:none; }
+  .tile .name { font-weight:700; font-size:17px; }
+  .chip { margin-left:auto; font-size:12px; font-weight:700; padding:2px 10px; border-radius:999px; white-space:nowrap; }
+  .chip.act{background:var(--act-bg);color:var(--act)} .chip.check{background:var(--warn-bg);color:var(--warn)} .chip.working{background:var(--ok-bg);color:var(--ok)} .chip.free,.chip.waiting{background:var(--idle-bg);color:var(--idle)}
+  .tile .now { font-weight:600; overflow-wrap:anywhere; }
+  .tile ul { list-style:none; margin:0; padding:0; font-size:14px; }
+  .tile li { padding:6px 0; border-top:1px dashed var(--line); }
+  .tile li small { color:var(--mute); display:block; }
+  .tile .foot { margin-top:auto; color:var(--mute); font-size:13px; display:flex; gap:12px; flex-wrap:wrap; }
+  .tile button.go { border:0; border-radius:8px; padding:6px 12px; background:var(--act); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  .hidden { display:none !important; }
+  footer { color:var(--mute); font-size:13px; margin:18px 0 30px; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translate(-50%,80px); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; transition:transform .2s; max-width:90vw; }
+  #toast.show { transform:translate(-50%,0); }
+  .working .screen { animation: blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity:.55; } }
+  @media (max-width:520px) { .pill { flex:1 1 40%; padding:10px 12px; } .pill .n { font-size:26px; } }
+  @media (prefers-reduced-motion: reduce) { .working .screen { animation:none; } #toast { transition:none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="team" id="team"></span><span class="meta" id="meta"></span><span id="langslot"></span></header>
+  <div class="banner" id="banner" role="group"></div>
+  <div class="grid" id="grid"></div>
+  <footer><span data-i18n="legend_tip"></span> <span data-i18n="footer_how"></span></footer>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var D = OBM.DATA, t = OBM.t, L = OBM.L, esc = OBM.esc, age = OBM.age;
+  OBM.applyStatic();
+  document.getElementById("langslot").appendChild(OBM.langButton());
+  document.getElementById("team").textContent = D.team;
+  document.getElementById("meta").textContent = t("updated", { s: D.fetchedAgoSec }) + " · " + t("demo");
+
+  var order = ["act", "check", "working", "waiting", "free"];
+  var count = {}; D.bots.forEach(function (b) { count[b.state] = (count[b.state] || 0) + 1; });
+  var pills = [["act", "state_act"], ["check", "state_check"], ["working", "state_working"], ["free", "state_free"]];
+  var banner = document.getElementById("banner");
+  banner.innerHTML = pills.map(function (p) {
+    return '<button type="button" class="pill ' + p[0] + '" data-f="' + p[0] + '" aria-pressed="false"><span class="n">' + (count[p[0]] || 0) +
+      '</span><span class="l">' + esc(t(p[1])) + '</span></button>';
+  }).join("");
+
+  // A tiny face whose expression IS the status (fun, but it repeats the chip text, never replaces it).
+  function face(state) {
+    var mouth = { act: '<path d="M15 31 q7 -5 14 0" stroke="#222" stroke-width="2.5" fill="none"/>',
+                  check: '<path d="M15 30 h14" stroke="#222" stroke-width="2.5"/>',
+                  working: '<path d="M15 29 q7 6 14 0" stroke="#222" stroke-width="2.5" fill="none"/>',
+                  free: '<path d="M16 30 q6 3 12 0" stroke="#222" stroke-width="2" fill="none"/>' }[state] || "";
+    var eyes = state === "free" ? '<path d="M13 21 h6 M25 21 h6" stroke="#222" stroke-width="2.5"/>'
+                                : '<circle cx="16" cy="21" r="2.6" fill="#222"/><circle cx="28" cy="21" r="2.6" fill="#222"/>';
+    var col = { act: "#ffb4ae", check: "#ffd98a", working: "#a8e6c1", free: "#d6dbe3" }[state] || "#d6dbe3";
+    var extra = state === "act" ? '<rect x="36" y="2" width="6" height="16" rx="3" fill="#d6453d"/>' :
+                state === "check" ? '<path d="M38 8 q2 4 0 6 q-2 -2 0 -6" fill="#4aa3ff"/>' :
+                state === "working" ? '<rect class="screen" x="30" y="32" width="12" height="9" rx="1.5" fill="#3b6fd8"/>' : "";
+    return '<svg class="face" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="24" r="17" fill="' + col + '" stroke="#222" stroke-width="2"/>' + eyes + mouth + extra + '</svg>';
+  }
+
+  var items = {}; D.act.concat(D.check).forEach(function (x) { (items[x.bot] = items[x.bot] || []).push(x); });
+  var bots = D.bots.slice().sort(function (a, b) { return order.indexOf(a.state) - order.indexOf(b.state); });
+  document.getElementById("grid").innerHTML = bots.map(function (b) {
+    var list = (items[b.name] || []).map(function (x) {
+      var mine = D.act.indexOf(x) >= 0;
+      return '<li><b>' + esc(L(x.title)) + '</b><small>' + esc(t("kind_" + x.kind)) + ' · ' + esc(L(x.detail)) + '</small>' +
+        (mine ? '<button class="go" type="button" data-what="' + esc(t("task", { n: x.id })) + '">' + esc(t("verb_" + x.kind)) + ' →</button>' : '') + '</li>';
+    }).join("");
+    return '<article class="tile ' + b.state + '" data-state="' + b.state + '"><div class="top">' + face(b.state) +
+      '<span class="name">' + esc(b.name) + '</span><span class="chip ' + b.state + '">' + esc(t("state_" + b.state)) + '</span></div>' +
+      '<div class="now">' + esc(L(b.now)) + '</div>' + (list ? '<ul>' + list + '</ul>' : '') +
+      '<div class="foot"><span>' + esc(t("done_n", { n: b.done })) + '</span><span>' + esc(t("open_n", { n: b.open })) + '</span></div></article>';
+  }).join("");
+
+  banner.addEventListener("click", function (ev) {
+    var p = ev.target.closest(".pill"); if (!p) return;
+    var on = p.getAttribute("aria-pressed") !== "true";
+    banner.querySelectorAll(".pill").forEach(function (x) { x.setAttribute("aria-pressed", "false"); });
+    p.setAttribute("aria-pressed", on ? "true" : "false");
+    document.querySelectorAll(".tile").forEach(function (tile) {
+      tile.classList.toggle("hidden", on && tile.dataset.state !== p.dataset.f);
+    });
+  });
+  document.getElementById("grid").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button.go"); if (b) OBM.toast(t("toast_open", { what: b.dataset.what }));
+  });
+})();
+</script>
+</body>
+</html>

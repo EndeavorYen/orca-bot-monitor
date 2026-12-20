@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Option C · Crew briefing</title>
+<style>
+  :root { --bg:#f3f6fb; --sea:#dbe8f8; --card:#fff; --ink:#172033; --mute:#5a6579; --line:#dfe5ee;
+          --act:#d6453d; --act-bg:#fdecea; --warn:#b7791f; --warn-bg:#fdf3e1; --ok:#2f8f5b; --ok-bg:#e6f5ec; --whale:#2f4f86; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f141d; --sea:#16243a; --card:#1a2130; --ink:#e7ecf4; --mute:#9aa5b8; --line:#2a3344;
+            --act:#ff6b61; --act-bg:#3b1d1b; --warn:#f0b54a; --warn-bg:#3a2e17; --ok:#4cc386; --ok-bg:#15301f; --whale:#9fbaf0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:1040px; margin:0 auto; padding:16px; display:grid; grid-template-columns: 1fr 300px; gap:16px; }
+  header { grid-column:1/-1; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header .team { font-weight:700; } header .meta { color:var(--mute); font-size:13px; flex:1 1 auto; min-width:0; }
+  .lang { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:6px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  .brief { grid-column:1/-1; display:flex; gap:18px; align-items:center; background:var(--sea); border-radius:20px; padding:18px 20px; }
+  .brief svg { width:110px; height:80px; flex:none; }
+  .brief h1 { margin:0 0 4px; font-size:clamp(22px,5vw,32px); line-height:1.2; text-wrap:balance; }
+  .brief p { margin:0; color:var(--mute); }
+  .brief .mood { font-size:13px; font-weight:600; color:var(--whale); }
+  .tail { transform-origin: 20px 40px; animation: tail 2.4s ease-in-out infinite; }
+  @keyframes tail { 50% { transform: rotate(-12deg); } }
+  .feed h2 { font-size:15px; margin:18px 0 8px; display:flex; align-items:center; gap:8px; }
+  .feed h2:first-child { margin-top:0; }
+  .msg { display:flex; gap:10px; margin-bottom:10px; }
+  .av { width:34px; height:34px; border-radius:50%; flex:none; display:grid; place-items:center; font-weight:700; font-size:14px; color:#fff; }
+  .bubble { background:var(--card); border:1px solid var(--line); border-radius:4px 14px 14px 14px; padding:10px 14px; flex:1; min-width:0; }
+  .bubble .who { font-weight:700; } .bubble .when { color:var(--mute); font-size:13px; margin-left:6px; }
+  .bubble .say { margin:2px 0 6px; overflow-wrap:anywhere; }
+  .bubble.act { border:2px solid var(--act); }
+  .bubble .kind { font-size:12px; font-weight:700; padding:1px 8px; border-radius:999px; display:inline-block; }
+  .kind.act{background:var(--act-bg);color:var(--act)} .kind.check{background:var(--warn-bg);color:var(--warn)} .kind.ok{background:var(--ok-bg);color:var(--ok)}
+  .bubble button { float:right; margin-left:10px; border:0; border-radius:8px; padding:7px 14px; background:var(--act); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  .more { background:none; border:1px dashed var(--line); color:var(--mute); width:100%; border-radius:10px; padding:8px; font:inherit; cursor:pointer; }
+  aside .box { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; position:sticky; top:12px; }
+  aside h2 { font-size:15px; margin:0 0 10px; }
+  .pulse { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+  .pulse li { display:grid; grid-template-columns: 34px 1fr; gap:2px 10px; align-items:center; font-size:14px; }
+  .pulse li .av { grid-row:1/span 2; }
+  .pulse li span:last-child { color:var(--mute); font-size:13px; overflow-wrap:anywhere; }
+  .st { font-weight:700; } .st.act{color:var(--act)} .st.check{color:var(--warn)} .st.working{color:var(--ok)} .st.free{color:var(--mute)}
+  .hidden { display:none; }
+  footer { grid-column:1/-1; color:var(--mute); font-size:13px; margin:6px 0 30px; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translate(-50%,80px); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; transition:transform .2s; max-width:90vw; }
+  #toast.show { transform:translate(-50%,0); }
+  @media (max-width:820px) { .wrap { grid-template-columns:1fr; } aside .box { position:static; } }
+  @media (max-width:520px) { .brief { flex-direction:row; padding:14px; gap:12px; } .brief svg { width:72px; height:54px; } }
+  @media (prefers-reduced-motion: reduce) { .tail { animation:none; } #toast { transition:none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="team" id="team"></span><span class="meta" id="meta"></span><span id="langslot"></span></header>
+  <section class="brief" id="brief" aria-live="polite"></section>
+  <main class="feed" id="feed"></main>
+  <aside><div class="box"><h2 data-i18n="pulse"></h2><ul class="pulse" id="pulse"></ul></div></aside>
+  <footer><span data-i18n="legend_tip"></span> <span data-i18n="footer_how"></span></footer>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var D = OBM.DATA, t = OBM.t, L = OBM.L, esc = OBM.esc, age = OBM.age;
+  OBM.applyStatic();
+  document.getElementById("langslot").appendChild(OBM.langButton());
+  document.getElementById("team").textContent = D.team;
+  document.getElementById("meta").textContent = t("updated", { s: D.fetchedAgoSec }) + " · " + t("demo");
+
+  var COLORS = ["#e4572e", "#2e86ab", "#7b9e2f", "#a23b72", "#f18f01", "#3d5a80", "#6a4c93", "#1b998b"];
+  function av(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return '<span class="av" aria-hidden="true" style="background:' + COLORS[h % COLORS.length] + '">' + esc(name[0]) + '</span>'; }
+
+  var hour = new Date(D.now).getHours();
+  var greet = t(hour < 11 ? "greet_morning" : hour < 18 ? "greet_day" : "greet_evening");
+  var waving = D.act.length > 0;
+  var whale = '<svg viewBox="0 0 110 80" aria-hidden="true">' +
+    '<path d="M8 70 q20 -8 40 0 t40 0 t30 0" stroke="#7fa6dd" stroke-width="3" fill="none"/>' +
+    '<g class="tail"><path d="M20 40 l-14 -12 l2 18 l-8 8 l18 -4 z" fill="var(--whale)"/></g>' +
+    '<ellipse cx="58" cy="44" rx="40" ry="22" fill="var(--whale)"/><ellipse cx="64" cy="52" rx="26" ry="10" fill="#fff" opacity=".9"/>' +
+    '<circle cx="82" cy="38" r="3.5" fill="#fff"/><circle cx="83" cy="38" r="1.8" fill="#111"/>' +
+    (waving ? '<path d="M62 28 q-6 -18 8 -24" stroke="var(--whale)" stroke-width="7" stroke-linecap="round" fill="none"/>'
+            : '<path d="M60 22 q0 -12 -6 -16 M60 22 q0 -12 6 -16" stroke="#7fa6dd" stroke-width="3" fill="none"/>') + '</svg>';
+  document.getElementById("brief").innerHTML = whale + '<div><span class="mood">' + esc(t(waving ? "mood_act" : "mood_calm")) + '</span>' +
+    '<h1>' + esc(greet) + ' — ' + esc(waving ? t("brief_act", { n: D.act.length }) : t("hero_none")) + '</h1>' +
+    '<p>' + esc(t("brief_check", { n: D.check.length })) + ' ' + esc(t("brief_done", { n: D.done.length })) + '</p></div>';
+
+  function bubble(x, cls, kindText, btn) {
+    return '<div class="msg">' + av(x.bot) + '<div class="bubble ' + (cls === "act" ? "act" : "") + '">' +
+      (btn ? '<button type="button" data-what="' + esc(t("task", { n: x.id })) + '">' + esc(btn) + ' →</button>' : '') +
+      '<span class="who">' + esc(x.bot) + '</span><span class="when">' + esc(t("ago", { t: age(D.now - (x.since || x.at)) })) + '</span>' +
+      '<div class="say">' + esc(L(x.title)) + (x.detail ? ' — ' + esc(L(x.detail)) : '') + '</div>' +
+      '<span class="kind ' + cls + '">' + esc(kindText) + '</span></div></div>';
+  }
+  var html = '';
+  if (D.act.length) {
+    html += '<h2>✋ ' + esc(t("hero_act", { n: D.act.length })) + '</h2>';
+    html += D.act.map(function (a) { return bubble(a, "act", t("kind_" + a.kind), t("verb_" + a.kind)); }).join("");
+  }
+  html += '<h2>👀 ' + esc(t("sec_check", { n: D.check.length })) + '</h2>';
+  html += D.check.map(function (c, i) { return '<div class="' + (i >= 2 ? "hidden c-more" : "") + '">' + bubble(c, "check", t("kind_" + c.kind)) + '</div>'; }).join("");
+  if (D.check.length > 2) html += '<button class="more" type="button" id="morebtn">' + esc(t("show_all")) + '</button>';
+  html += '<h2>🎉 ' + esc(t("sec_wins")) + ' · ' + esc(t("sec_done", { n: D.done.length })) + '</h2>';
+  html += D.done.slice(0, 3).map(function (d) { return bubble(d, "ok", "✓ " + t("kind_done")); }).join("");
+  document.getElementById("feed").innerHTML = html;
+
+  document.getElementById("pulse").innerHTML = D.bots.map(function (b) {
+    return '<li>' + av(b.name) + '<span><b>' + esc(b.name) + '</b> · <span class="st ' + b.state + '">' + esc(t("state_" + b.state)) + '</span></span><span>' + esc(L(b.now)) + '</span></li>';
+  }).join("");
+
+  document.getElementById("feed").addEventListener("click", function (ev) {
+    if (ev.target.id === "morebtn") {
+      var open = ev.target.dataset.open === "1";
+      document.querySelectorAll(".c-more").forEach(function (el) { el.classList.toggle("hidden", open); });
+      ev.target.dataset.open = open ? "0" : "1"; ev.target.textContent = t(open ? "show_all" : "hide");
+      return;
+    }
+    var b = ev.target.closest(".bubble button"); if (b) OBM.toast(t("toast_open", { what: b.dataset.what }));
+  });
+})();
+</script>
+</body>
+</html>
