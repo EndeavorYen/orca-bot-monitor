@@ -38,6 +38,18 @@ test('a missing python shows an error, not a crash', async () => {
   await worker.deactivate()
 })
 
+test('the refresh command reads again; parallel reads share one python run', async () => {
+  const host = mockHost({ settings: { demo: true, language: 'en' } })
+  const worker = await mountWorker(main, { host })
+  await worker.request('inbox.get', {})
+  const before = host.callsOf('statusBar.update').length
+  assert.equal(await worker.command('refresh'), '3 things need you')
+  assert.equal(host.callsOf('statusBar.update').length, before + 1)
+  await Promise.all([1, 2, 3].map(() => worker.request('inbox.get', { force: true })))
+  assert.equal(host.callsOf('statusBar.update').length, before + 2)
+  await worker.deactivate()
+})
+
 test('statusFor: zero is calm', () => {
   const r: InboxResult = {
     ok: true,

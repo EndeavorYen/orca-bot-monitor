@@ -101,7 +101,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  orca.panels.handle('inbox.get', async ({ force, lang }) => {
+  orca.panels.handle('inbox.get', async (input) => {
+    const { force, lang } = input ?? {}
     if (lang) panelLang = lang
     return read(Boolean(force))
   })

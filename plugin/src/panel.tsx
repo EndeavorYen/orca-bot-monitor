@@ -71,11 +71,12 @@ export function setup(ctx: PanelContext): void {
       if (key === 'language') void settings.get('language').then((v) => set(lang, langFor(v, env.locale)))
     })
   )
+  // Load at once in Orca's language; the language setting, when it answers, only re-words.
+  void load(false)
   void settings
     .get('language')
     .then((v) => set(lang, langFor(v, env.locale)))
-    .catch(() => undefined)
-    .finally(() => load(false))
+    .catch((e: Error) => console.warn(`settings.get(language): ${e.message}`))
 }
 
 function ActionCard({ card, text }: { card: InboxCard; text: InboxCardText }) {
