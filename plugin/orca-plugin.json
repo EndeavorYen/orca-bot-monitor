@@ -1,0 +1,84 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-monitor-inbox",
+  "name": "Bot Monitor Inbox (spike)",
+  "version": "0.0.1",
+  "description": "Spike: the orca-bot-monitor inbox (what needs you) in a sidebar panel and the status bar. Data comes from `python monitor.py --json`.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "inbox",
+        "title": "Bot inbox",
+        "icon": "bell",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "Bot Monitor: refresh inbox"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "count",
+        "text": "…",
+        "icon": "bell",
+        "tooltip": "Bot Monitor: checking…",
+        "command": "refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "python",
+        "title": "Python command",
+        "description": "Command that runs Python 3 (python, python3, py, or a full path).",
+        "type": "string",
+        "default": "python"
+      },
+      {
+        "key": "monitorDir",
+        "title": "orca-bot-monitor folder",
+        "description": "Folder that holds monitor.py. Empty: the folder above this plugin (works for a dev-loaded checkout).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "demo",
+        "title": "Demo data",
+        "description": "Show the made-up demo inbox instead of reading Orca (monitor.py --demo).",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "refreshSeconds",
+        "title": "Refresh every (seconds)",
+        "description": "How often the status bar count reads the monitor again.",
+        "type": "integer",
+        "default": 300,
+        "minimum": 60,
+        "maximum": 3600
+      },
+      {
+        "key": "language",
+        "title": "Language",
+        "type": "string",
+        "default": "auto",
+        "enum": ["auto", "en", "zh-TW"],
+        "enumLabels": ["Follow Orca", "English", "繁體中文"]
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

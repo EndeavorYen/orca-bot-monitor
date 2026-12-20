@@ -10,7 +10,7 @@ import math
 import os
 
 from .analyze import BLOCKERS, DAY_MS, HOUR_MS, SIGNALS
-from .i18n import LANG_COOKIE, SWITCH_TO, localize, strings
+from .i18n import LANG_COOKIE, LANGUAGES, SWITCH_TO, localize, strings
 from .office import cubicle_svg, lounge_figure_svg, shirt_for
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -508,6 +508,72 @@ def render_panels(model, t, clock):
     bots = _bot_order(model["bots"])
     return ('<div class="scrim" data-scrim hidden></div>'
             + "".join(render_panel(i, b, model, t, clock) for i, b in enumerate(bots)))
+
+
+INBOX_SCHEMA = 1
+
+
+def _inbox_text(model, t, clock, cards):
+    """The answer and the cards as plain text in ``t``'s language: the same words the HTML page shows."""
+    tot, th, red = model["totals"], model["thresholds"], model["redacted"]
+    done = sum(len(b["done_today"]) for b in model["bots"])
+    if cards:
+        oldest = wait_start(cards[0], model["now"])
+        answer = t("answer_act", n=len(cards))
+        sub = t["answer_sub_act"].format(age=_wait_span(model["now"] - oldest, t), warn=tot["warn"], done=done)
+    else:
+        answer = t["answer_none"]
+        sub = t["answer_sub_calm"].format(warn=tot["warn"], done=done)
+    out = []
+    for s in cards:
+        verb = t["verb_" + VERB[s["kind"]]]
+        title = s["title"] if s["title"] and s["title"] != s["ref"] else ""
+        out.append({
+            "kind_label": signal_label(s["kind"], t, th),
+            "ago": clock.ago(wait_start(s, model["now"])),
+            "ref": s["ref"],
+            "title": _clip_text(title, TITLE_MAX),
+            "reason": card_reason(s, t, th, red),
+            "verb": verb,
+        })
+    return {"answer": answer, "sub": sub, "cards": out}
+
+
+def inbox_view(model):
+    """Machine-readable inbox for other front ends (the Orca plugin spike): ``monitor.py --json``.
+
+    The rules stay here: this is the same list, order and wording as the
+    page's answer and cards, given in every language, so a front end only picks
+    a language and draws. Redacted models carry no link and no command.
+    """
+    cards = action_items(model)
+    red = model["redacted"]
+    neutral = []
+    for s in cards:
+        n = None if red else item_number(s.get("number"))
+        neutral.append({
+            "kind": s["kind"],
+            "verb": VERB[s["kind"]],
+            "bot": s["bot"],
+            "target": s.get("target"),
+            "since": int(wait_start(s, model["now"])),
+            "link": None if red else s.get("link"),
+            "command": ITEM_COMMAND.format(n=n) if n is not None else None,
+        })
+    text = {}
+    for lang in LANGUAGES:
+        t = strings(lang)
+        local = localize(model, t)
+        text[lang] = _inbox_text(local, t, Clock(model["now"], model.get("timezone"), t), action_items(local))
+    return {
+        "schema": INBOX_SCHEMA,
+        "now": model["now"],
+        "count": len(cards),
+        "watch": model["totals"]["warn"],
+        "redacted": red,
+        "cards": neutral,
+        "text": text,
+    }
 
 
 def _fold(key, title, body, open_=False):

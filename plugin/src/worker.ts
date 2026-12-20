@@ -1,0 +1,123 @@
+// The worker: runs `python monitor.py --json` (the real monitor rules), caches the answer, keeps
+// the status bar count current and answers the panel. It reimplements no rule: it only picks a
+// language out of what monitor.py printed.
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import type { OrcaWorkerApi } from 'orca/worker'
+import type { Inbox, InboxResult, Lang } from './protocol'
+
+/** A panel read within this many ms reuses the last answer (monitor.py --serve uses 30 s). */
+export const TTL_MS = 30_000
+/** Real mode makes several `orca bot` calls; give it time, but never hang forever. */
+const RUN_TIMEOUT_MS = 90_000
+const STATUS_ID = 'count'
+
+const TOOLTIP = {
+  en: { error: 'Bot Monitor: could not read the monitor', demo: ' (demo data)' },
+  'zh-TW': { error: 'Bot Monitor：讀不到 monitor', demo: '（示範資料）' }
+} as const
+
+let timer: ReturnType<typeof setInterval> | undefined
+
+export function defaultMonitorDir(): string {
+  // src/worker.ts -> the repo root, where monitor.py is, for a dev-loaded checkout.
+  return fileURLToPath(new URL('../../', import.meta.url))
+}
+
+export function runMonitor(python: string, dir: string, demo: boolean): Promise<InboxResult> {
+  const args = ['-X', 'utf8', 'monitor.py', '--json', ...(demo ? ['--demo'] : [])]
+  return new Promise((resolve) => {
+    execFile(
+      python,
+      args,
+      { cwd: dir, timeout: RUN_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        const fetchedAt = Date.now()
+        let parsed: { ok?: boolean; inbox?: Inbox; error?: string } | undefined
+        try {
+          parsed = JSON.parse(String(stdout))
+        } catch {
+          parsed = undefined
+        }
+        if (parsed?.ok && parsed.inbox && parsed.inbox.schema === 1) {
+          resolve({ ok: true, inbox: parsed.inbox, fetchedAt, demo })
+          return
+        }
+        const why = parsed?.error || String(stderr).trim().split('\n').pop() || err?.message || 'no output'
+        resolve({ ok: false, error: why.slice(0, 500), fetchedAt })
+      }
+    )
+  })
+}
+
+export function pickLang(setting: unknown, fallback: Lang): Lang {
+  return setting === 'en' || setting === 'zh-TW' ? setting : fallback
+}
+
+export function statusFor(result: InboxResult, lang: Lang) {
+  if (!result.ok) {
+    return { id: STATUS_ID, text: '!', icon: 'warning' as const, tone: 'warning' as const, tooltip: TOOLTIP[lang].error }
+  }
+  const { inbox } = result
+  const tip = inbox.text[lang].answer + (result.demo ? TOOLTIP[lang].demo : '')
+  return {
+    id: STATUS_ID,
+    text: String(inbox.count),
+    icon: 'bell' as const,
+    tone: inbox.count > 0 ? ('danger' as const) : ('success' as const),
+    tooltip: tip
+  }
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  let last: InboxResult | undefined
+  let inflight: Promise<InboxResult> | undefined
+  let panelLang: Lang = 'en'
+
+  async function setting<T>(key: string, fallback: T): Promise<T> {
+    const value = await orca.settings.get(key)
+    return value === undefined || value === null || value === '' ? fallback : (value as T)
+  }
+
+  async function read(force: boolean): Promise<InboxResult> {
+    if (!force && last && Date.now() - last.fetchedAt < TTL_MS) return last
+    if (inflight) return inflight
+    inflight = (async () => {
+      const python = await setting('python', 'python')
+      const dir = await setting('monitorDir', defaultMonitorDir())
+      const demo = await setting('demo', true)
+      const result = await runMonitor(python, dir, demo)
+      if (!result.ok) orca.log(`monitor.py failed: ${result.error}`)
+      last = result
+      const lang = pickLang(await setting('language', 'auto'), panelLang)
+      await orca.host.call('statusBar.update', statusFor(result, lang)).catch((e: Error) => orca.log(`statusBar.update: ${e.message}`))
+      orca.panels.post('inbox.changed', result)
+      return result
+    })()
+    try {
+      return await inflight
+    } finally {
+      inflight = undefined
+    }
+  }
+
+  orca.panels.handle('inbox.get', async ({ force, lang }) => {
+    if (lang) panelLang = lang
+    return read(Boolean(force))
+  })
+  orca.commands.register('refresh', async () => {
+    const r = await read(true)
+    return r.ok ? r.inbox.text[pickLang(await setting('language', 'auto'), panelLang)].answer : r.error
+  })
+
+  void read(false)
+  void setting('refreshSeconds', 300).then((s) => {
+    const seconds = Math.min(3600, Math.max(60, Number(s) || 300))
+    timer = setInterval(() => void read(true), seconds * 1000)
+  })
+}
+
+export function deactivate(): void {
+  if (timer) clearInterval(timer)
+  timer = undefined
+}
