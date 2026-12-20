@@ -60,6 +60,22 @@ Each rule uses a structured field first and falls back to text matching (Chinese
 - **Waiting on each other**: B counts as having picked it up when one of B's open tasks shares a task number with A in either direction (`item 12`, `task 12`, `工作 12`) or the same MR/issue code (`!12`, `#34`, with the repo name when given) in its title, wait note or description.
 - **Who it waits on**: Needs you → you. Waiting → a person named right after a wait word (`等 ALEX`, `waiting for @alex`) or listed in `humans` → people; else another bot named in the note → that bot; else review or approval words → people; else outside, schedule or paused. In progress with a helper → bot working; otherwise nobody on it.
 
+### History, direction and idle spinning (data only, not shown yet)
+
+The model also carries three things per bot that a later page version will show. They come only from Orca (no `gh`, no network).
+
+- **History**: done and canceled tasks closed in the last 14 days, with their PRs (`pr` links, and PRs Orca attached to a helper), the PR state Orca last saw, the cancel reason (`closeNote`), and how long each took (created → closed, plus total helper time).
+- **Direction**, as facts side by side with no score: what the bot is for (`specialty` in `orca bot list`), its In progress tasks with their "done means" (`doneMeans`), and which repos the PRs of its 5 newest closed tasks with a PR went to.
+- **Idle spinning**: the bot keeps using resources while nothing moves. Waiting is never spinning.
+
+| Rule | Spinning when (default) | Threshold keys |
+| --- | --- | --- |
+| S1 runs | at least 3 scheduled runs really woke the agent (`ok_run_statuses`) in 24 h, and none of the bot's tasks had any activity in that time | `spin_runs`, `spin_window_hours` |
+| S2 failures | the last 3 finished runs of one enabled schedule all failed, the newest within 24 h | `spin_failures`, `spin_window_hours` |
+| S3 attempts | one open Planned or In progress task has at least 4 finished helpers started in 48 h (2 × `spin_window_hours`) and no status change in that time; an owner event on the task restarts the count | `spin_attempts`, `spin_window_hours` |
+
+Never spinning: a paused bot (every rule). For S1 and S3, a task in Needs you, a task Waiting with an enabled schedule linked or a monitoring note (S1 then ignores that schedule's runs), or a task you snoozed or paused. Skipped runs (`skipped_precheck`) are not wake-ups. A live helper that has gone quiet stays "helper may be stuck" and is not S1. With `--redact`, titles, cancel reasons, purpose, done-means, repo names and PR numbers are left out of the model.
+
 Plain words throughout: a running agent session is a *helper* (分身), an Orca item is a *task* (工作). Notes shown on the page have links, ids and hashes removed.
 
 ## Install
@@ -99,7 +115,7 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 | `timezone` | `null` | IANA zone for times; `null` uses the machine's zone |
 | `orca_command` | `null` | path to the Orca CLI |
 | `refresh_seconds` | `300` | auto-reload interval |
-| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours`, `decided_idle_hours` (48), `mutual_wait_hours` (24) |
+| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours`, `decided_idle_hours` (48), `mutual_wait_hours` (24), `spin_runs` (3), `spin_failures` (3), `spin_attempts` (4), `spin_window_hours` (24) |
 | `bot_aliases` | `{}` | other names a bot goes by in notes, e.g. `{"Juno": ["JN"]}` |
 | `humans` | `[]` | people's names; a wait note naming one counts as waiting on a person |
 | `event_cache` | `"out/.event-cache.json"` | cache for task events; `null` turns it off |
@@ -168,6 +184,7 @@ python3 scripts/privacy_check.py --commits
 - **頁首三句話**：「要你處理：N 件」並直接列出；「真的卡住：N 件」；「N 個 bot 在做事、N 個在等、N 個沒工作」。
 - **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
 - **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉與頁面最下方的說明；每個標籤滑過或點一下也會顯示提示。
+- **紀錄、方向與空轉（目前只在資料裡，畫面還沒顯示）**：每個 bot 的 14 天紀錄（完成／取消、PR 與 Orca 記下的 PR 狀態、取消原因、耗時）；方向只並列事實、不打分數（用途、進行中工作與「完成的定義」、最近 PR 集中在哪些 repo）；空轉三條規則 S1（24 小時內真的叫醒 agent ≥ 3 次但工作都沒動）、S2（同一個定時工作最近 3 次都失敗）、S3（同一件工作 48 小時內 ≥ 4 個分身結束、狀態沒變；你在該工作上有動作就重新計算）。門檻在 `thresholds` 的 `spin_runs`、`spin_failures`、`spin_attempts`、`spin_window_hours`。在等、等你回答、你暫停或 snooze、bot 暫停、`skipped_precheck` 都不算空轉。只讀 Orca，不呼叫 `gh`。
 - **報表順序**：頁首摘要 → 要你處理 → 真的卡住（含互等清單 A → B）→ 卡在誰身上（分段橫條＋可展開清單、等待時長三格與最久 5 件）→ 趨勢（14 天新增／完成、目前未完成、本週 vs 上週）→ 各 bot 總覽 → 僅供參考 → 說明。
 - **辦公室**：每桌一句「正在做：某工作」；只有 Waiting 的 bot 是「等回覆」姿勢；頭上綠黃紅燈；只有要你處理才舉手加紅框；沒工作的 bot 只在休息區；點桌子看今天完成什麼。
 - **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。

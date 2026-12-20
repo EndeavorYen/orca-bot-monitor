@@ -6,8 +6,11 @@ whether the data is real:
     {
       "now": <epoch ms>,
       "timezone": <IANA name or null>,
-      "bots": [{"id", "name", "paused"}],
+      "bots": [{"id", "name", "paused", "purpose"}],
       "items": {<bot id>: [<item as printed by `bot item list --json`>]},
+                # open items, plus done and canceled ones closed in the last
+                # 15 days; each keeps its links (dispatch, pr, automation, url),
+                # doneMeans and closeNote (the cancel reason)
       "automations": [<automation as printed by `automations list --json`>],
       "runs": [<run as printed by `automations runs --json`>],
       "events": {<item uid>: [<compact event>]},   # open Planned / In progress only
@@ -67,7 +70,8 @@ def _items_for(run, bot_name, now):
     # Open items: always every page, because an old open item may sit far
     # down a "newest change first" list.
     items = {i["uid"]: i for i in _paged(run, ["bot", "item", "list", "--bot", bot_name], "items")}
-    # Closed items: only the recent ones are needed (14-day trend).
+    # Closed items (done and canceled): only the recent ones are needed
+    # (14-day trend and per-bot history).
     horizon = now - 15 * DAY_MS
     recent = _paged(
         run, ["bot", "item", "list", "--bot", bot_name, "--all"], "items",
@@ -96,7 +100,9 @@ def collect(cfg, now=None, log=None):
         if info is None:
             log(f"warning: a configured bot is not in `bot list`; skipped")
             continue
-        bots.append({"id": info.get("id"), "name": name, "paused": bool(info.get("paused"))})
+        bots.append({"id": info.get("id"), "name": name, "paused": bool(info.get("paused")),
+                     # `bot list` calls what a bot is for "specialty".
+                     "purpose": info.get("specialty")})
 
     items = {}
     for bot in bots:

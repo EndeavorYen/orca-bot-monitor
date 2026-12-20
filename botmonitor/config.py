@@ -30,6 +30,14 @@ DEFAULTS = {
         "decided_idle_hours": 48,
         # A waits on bot B this long and B has no matching item -> mutual wait.
         "mutual_wait_hours": 24,
+        # Idle spinning (model only for now). S1: this many real agent wake-ups
+        # in spin_window_hours with no item activity. S2: this many failed runs
+        # in a row for one automation. S3: this many finished workers on one
+        # item in 2 x spin_window_hours with no status change.
+        "spin_runs": 3,
+        "spin_failures": 3,
+        "spin_attempts": 4,
+        "spin_window_hours": 24,
     },
     # Other names a bot goes by in wait notes, e.g. {"Juno Writer": ["Juno"]}.
     "bot_aliases": {},
