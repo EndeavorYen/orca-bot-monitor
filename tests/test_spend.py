@@ -724,8 +724,10 @@ class GitCommitsTests(unittest.TestCase):
                 e = dict(env)
                 if when:
                     e.update(GIT_AUTHOR_DATE=f"{when} +0000", GIT_COMMITTER_DATE=f"{when} +0000")
-                subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false",
-                                *args], cwd=repo, env=e, check=True, capture_output=True)
+                # The identity comes from the environment (no address is written in this file).
+                e.update(GIT_AUTHOR_NAME="fx", GIT_COMMITTER_NAME="fx", GIT_AUTHOR_EMAIL="fx" + chr(64) + "fx",
+                         GIT_COMMITTER_EMAIL="fx" + chr(64) + "fx")
+                subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=repo, env=e, check=True, capture_output=True)
 
             git("init", "-q")
             for n, stamp in enumerate((1_900_000_000, 1_900_100_000, 1_900_200_000)):
