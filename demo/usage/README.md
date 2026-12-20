@@ -36,7 +36,7 @@ What each part tests:
 - **Unknown model**: `msg_fxa03` uses `fx-model-mystery`, which no price table lists.
 - **Zero-usage row**: `msg_fxa0s` (`<synthetic>`, an API error placeholder).
 - **Fast mode**: `msg_fxb07` has `speed: "fast"`.
-- **Broken line**: one truncated JSON row in the `sa000001` log.
+- **Broken line**: one assistant row in the `sa000001` log is cut off in the middle of its `usage` (as when a write is interrupted). It is skipped and counted.
 - **Codex repeats**: the same `token_count` total is written twice at 15:05; usage is the change in `total_token_usage` (equal to `last_token_usage`).
 - **Codex fork**: `cx000002` is forked from `cx000001` at 16:50 and repeats the parent's `session_meta` and `token_count` rows with their original timestamps; only its 16:55 row is new.
 - **Trap for text parsers**: a tool call's input in `msg_fxa01` has its own `"model"` and `"usage"` keys.
