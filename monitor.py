@@ -15,8 +15,8 @@ import argparse
 import copy
 import json
 import os
+import secrets
 import sys
-import tempfile
 
 from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
@@ -131,9 +131,10 @@ def run_server(args):
 def write_atomic(path, text):
     """Write to a temp file in the same folder, then rename: a reader sees the old page or the new one."""
     folder = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=folder)
+    # Not mkstemp: it creates the file 0600. A plain open() respects the umask like any other file.
+    tmp = os.path.join(folder, f".{secrets.token_hex(8)}.tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with open(tmp, "x", encoding="utf-8") as fh:
             fh.write(text)
         os.replace(tmp, path)
     except BaseException:

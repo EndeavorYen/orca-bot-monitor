@@ -10,9 +10,11 @@ Languages: every page lives at ``/<lang>/`` (``/en/``, ``/zh-TW/``,
 ``/pseudo/``), so the page's own relative ``data`` requests stay in that
 language. ``/`` redirects there, choosing ``?lang=`` > the reader's last
 click on the switch (a cookie) > config ``language`` > the browser language;
-``/zh-TW`` (no slash) and other spellings redirect too. Every language is
-rendered from the same cached read, so switching language never reads Orca
-again.
+``/zh-TW`` (no slash) and other spellings redirect too, and so does any
+path that is not a page (``/fr/``, ``/zh-TW//``): to the page ``/`` would pick.
+Opening a language URL (``/zh-TW/`` or ``?lang=``) is a choice and is
+remembered like a click on the switch. Every language is rendered from the
+same cached read, so switching language never reads Orca again.
 """
 import html
 import http.cookies
@@ -34,6 +36,16 @@ DEFAULT_TTL = 30
 MIN_TTL = 5
 POLL_SECONDS = 10
 APP_ID = "orca-bot-monitor"
+# Paths a request can end in once the language prefix is taken off; anything else goes to the default page.
+ROUTES = ("/", "/index.html", "/data", "/favicon.ico", "/healthz")
+# Set for a moment by redirects the server chose itself, so the page they lead to is not mistaken for a choice.
+AUTO_COOKIE = "orca_bot_monitor_auto"
+ONE_YEAR = 31536000
+
+
+def _set_cookie(name, value, max_age):
+    # Same attributes as the switch's own cookie (assets/lang.js); not HttpOnly, or the script could not overwrite it.
+    return f"{name}={value}; Path=/; Max-Age={max_age}; SameSite=Strict"
 
 
 class PageCache:
@@ -141,13 +153,15 @@ def make_handler(cache, waiting_page, port_ref):
             port = port_ref[0]
             return host in (f"127.0.0.1:{port}", f"localhost:{port}")
 
-        def _send(self, code, body, ctype):
+        def _send(self, code, body, ctype, cookies=()):
             data = body.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            for cookie in cookies:
+                self.send_header("Set-Cookie", cookie)
             self.end_headers()
             self.wfile.write(data)
 
@@ -158,12 +172,28 @@ def make_handler(cache, waiting_page, port_ref):
                 return None
             return morsel.value if morsel else None
 
-        def _redirect(self, location):
+        def _redirect(self, location, cookies=()):
             self.send_response(302)
             self.send_header("Location", location)
             self.send_header("Content-Length", "0")
             self.send_header("Cache-Control", "no-store")
+            for cookie in cookies:
+                self.send_header("Set-Cookie", cookie)
             self.end_headers()
+
+        def _to_default(self, asked, accept, chosen):
+            """The redirect ``/`` makes. Always a fixed ``/<lang>/`` (nothing from the request is echoed)."""
+            # A ``?lang=`` is a choice: the page it leads to remembers it. Without one the server picked the language.
+            auto = [] if known_language(asked) else [_set_cookie(AUTO_COOKIE, "1", 30)]
+            return self._redirect(f"/{cache.language(asked, accept, chosen)}/", auto)
+
+        def _remember(self, code, chosen):
+            """Cookies for a page opened at an explicit ``/<lang>/``: remember it, unless the server sent the reader here."""
+            if self._cookie(AUTO_COOKIE):
+                return [_set_cookie(AUTO_COOKIE, "", 0)]
+            if known_language(code, pseudo=False) and code != chosen:
+                return [_set_cookie(LANG_COOKIE, code, ONE_YEAR)]
+            return []
 
         def do_GET(self):
             try:
@@ -177,26 +207,30 @@ def make_handler(cache, waiting_page, port_ref):
             url = urlsplit(self.path)
             query = parse_qs(url.query)
             asked = query.get("lang", [""])[0]
-            path, lang = url.path, None
+            path, lang, cookies = url.path, None, []
             if cache.languages:
                 accept = self.headers.get("Accept-Language")
                 chosen = self._cookie(LANG_COOKIE)
                 parts = path.split("/")  # "/zh-TW/data" -> ["", "zh-TW", "data"]
                 code = known_language(parts[1]) if len(parts) > 1 else None
+                rest = "/" + "/".join(parts[2:]) if code else path
+                if rest not in ROUTES:  # "/fr/", "/zh-TW//", "/nope": the page "/" would pick
+                    return self._to_default(asked, accept, chosen)
                 if code:
                     if parts[1] != code or len(parts) == 2:  # "/ZH_tw/..." or "/zh-TW": one canonical URL
-                        rest = "/".join(parts[2:])
-                        return self._redirect(f"/{code}/{rest}" + (f"?{url.query}" if url.query else ""))
-                    lang, path = code, "/" + "/".join(parts[2:])
+                        return self._redirect(f"/{code}{rest}" + (f"?{url.query}" if url.query else ""))
+                    lang, path = code, rest
+                    if path in ("/", "/index.html"):
+                        cookies = self._remember(code, chosen)
                 elif path in ("/", "/index.html"):
-                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/")
+                    return self._to_default(asked, accept, chosen)
                 else:
                     lang = cache.language(asked, accept, chosen)
             if path in ("/", "/index.html"):
                 state = cache.get()
                 page = cache.page_for(lang)
                 page = page if page is not None else waiting_for(lang)
-                return self._send(200, page_with_state(page, state), "text/html; charset=utf-8")
+                return self._send(200, page_with_state(page, state), "text/html; charset=utf-8", cookies)
             if path == "/data":
                 state = cache.get()
                 have = query.get("have", [""])[0]

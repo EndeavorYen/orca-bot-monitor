@@ -90,6 +90,13 @@ def item_prs(item):
     return list(out.values())
 
 
+def _has_pr(link):
+    """True when a dispatch link carries a PR: a ``pr`` object with a ref (or url).
+    An object whose fields are all null is Orca saying "no PR yet"."""
+    info = link.get("pr")
+    return isinstance(info, dict) and bool(info.get("ref") or info.get("url"))
+
+
 def _note(red, value, n):
     """Free text through the same clean / clip path as every other note;
     None when redacted, empty or not text."""
@@ -287,7 +294,7 @@ def _spin(bot, items, snap, ctx):
             start, restart = window_start, "window"
             counted = lambda t: t >= start
         tries = [l for l in i.get("links") or [] if l.get("kind") == "dispatch"
-                 and l.get("state") not in ctx["live"] and not l.get("pr")
+                 and l.get("state") not in ctx["live"] and not _has_pr(l)
                  and l.get("startedAt") and counted(l["startedAt"])]
         if len(tries) >= spin_attempts:
             tries.sort(key=lambda l: l.get("startedAt") or 0)
