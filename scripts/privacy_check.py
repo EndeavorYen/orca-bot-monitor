@@ -68,6 +68,35 @@ def scan_text(text, denylist=()):
     return found
 
 
+# Squash merges add a trailer like "Co-authored-by: Name <...>" with a GitHub noreply address.
+# Only that exact shape (trailer key, one angle-bracket address, GitHub noreply domain) is
+# exempt, and only in the message's last paragraph; see scan_commit_message().
+_TRAILER = re.compile(
+    r"^(?:Co-authored-by|Signed-off-by):[ \t]+[^<>@]*<([A-Za-z0-9._+-]+@users\.noreply\.github\.com)>[ \t]*$",
+    re.I)
+
+
+def scan_commit_message(text, denylist=()):
+    """Like scan_text, but allow GitHub noreply emails in trailer lines only.
+
+    Everything else (a noreply email in the body, a trailer with any other
+    address, hex ids, ...) is still reported.
+    """
+    lines = text.splitlines()
+    last_para = len(lines)
+    while last_para > 0 and lines[last_para - 1].strip():
+        last_para -= 1
+    # A trailer block is the final paragraph; the subject line is never a trailer.
+    first_trailer = max(last_para, 1)
+    found = []
+    for no, line in enumerate(lines, 1):
+        m = _TRAILER.match(line) if no > first_trailer else None
+        if m:
+            line = line[:m.start(1)] + "noreply" + line[m.end(1):]
+        found.extend((no, kind, what) for _, kind, what in scan_text(line, denylist))
+    return found
+
+
 def _git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", check=True).stdout
@@ -119,7 +148,7 @@ def main(argv=None):
         for entry in filter(None, (x.strip() for x in log.split("\x1e"))):
             sha, _, body = entry.partition("\0")
             commits += 1
-            for no, kind, what in scan_text(body, deny):
+            for no, kind, what in scan_commit_message(body, deny):
                 print(f"commit {sha[:10]} message line {no}: {kind}: {what}")
                 problems += 1
 
