@@ -69,31 +69,41 @@ def scan_text(text, denylist=()):
 
 
 # Squash merges add a trailer like "Co-authored-by: Name <...>" with a GitHub noreply address.
-# Only that exact shape (trailer key, one angle-bracket address, GitHub noreply domain) is
-# exempt, and only in the message's last paragraph; see scan_commit_message().
+# Only that exact shape is exempt from the email rule: trailer key, a name without "@",
+# one angle-bracket address of the form [<numeric id>+]<GitHub username>@users.noreply.github.com
+# (username: ASCII alphanumerics and hyphens, 1-39 chars, no leading hyphen), nothing after it,
+# in the final paragraph of the message. Every other rule still scans the whole line.
 _TRAILER = re.compile(
-    r"^(?:Co-authored-by|Signed-off-by):[ \t]+[^<>@]*<([A-Za-z0-9._+-]+@users\.noreply\.github\.com)>[ \t]*$",
-    re.I)
+    r"^(?i:Co-authored-by|Signed-off-by):[ \t]+[^<>@]*"
+    r"<(?:[0-9]+\+)?[A-Za-z0-9][A-Za-z0-9-]{0,38}@users\.noreply\.github\.com>[ \t]*$",
+    re.A | re.I)
+_TRAILER_SHAPE = re.compile(r"^[A-Za-z0-9-]+:[ \t]+\S")
 
 
 def scan_commit_message(text, denylist=()):
     """Like scan_text, but allow GitHub noreply emails in trailer lines only.
 
     Everything else (a noreply email in the body, a trailer with any other
-    address, hex ids, ...) is still reported.
+    address, hex ids, uuids, tokens, denylist terms, ...) is still reported.
     """
     lines = text.splitlines()
-    last_para = len(lines)
-    while last_para > 0 and lines[last_para - 1].strip():
-        last_para -= 1
-    # A trailer block is the final paragraph; the subject line is never a trailer.
-    first_trailer = max(last_para, 1)
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1  # trailing blank lines do not count as a paragraph
+    start = end
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    # The final paragraph is a trailer block only if a blank line precedes it, so
+    # start > 0 (a lone paragraph is the subject, never a trailer), and only if every
+    # line in it looks like "Key: value" (prose mixed in makes it ordinary body text).
+    is_block = start > 0 and all(_TRAILER_SHAPE.match(x) for x in lines[start:end])
     found = []
-    for no, line in enumerate(lines, 1):
-        m = _TRAILER.match(line) if no > first_trailer else None
-        if m:
-            line = line[:m.start(1)] + "noreply" + line[m.end(1):]
-        found.extend((no, kind, what) for _, kind, what in scan_text(line, denylist))
+    for idx, line in enumerate(lines):
+        trailer = is_block and start <= idx < end and _TRAILER.match(line)
+        for no, kind, what in scan_text(line, denylist):
+            if trailer and kind == "email":
+                continue  # the pattern guarantees this line's only "@" is the noreply address
+            found.append((idx + 1, kind, what))
     return found
 
 
