@@ -22,5 +22,22 @@
   },
   "bot_aliases": {"Lyra": ["LY"]},
   "humans": [],
-  "event_cache": "out/.event-cache.json"
+  "event_cache": "out/.event-cache.json",
+  "usage": {
+    "enabled": true,
+    "periods_days": [7, 30],
+    "read_budget_seconds": 10,
+    "orca_internal": false
+  },
+  "prices": {
+    "_comment": "FICTIONAL example prices with made-up model names, not real ones. Replace with the real API prices of the models you use (from the provider's price page), per per_tokens tokens, and set as_of to the day you copied them. Models missing here are shown as unpriced.",
+    "as_of": "2031-01-01",
+    "currency": "USD",
+    "per_tokens": 1000000,
+    "models": {
+      "example-large-model": {"input": 1.0, "output": 10.0, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2.0,
+                              "variants": {"fast": {"input": 6.0, "output": 60.0}}},
+      "example-small-model": {"input": 0.2, "output": 2.0, "cache_read": 0.02, "cache_write_5m": 0.25, "cache_write_1h": 0.4}
+    }
+  }
 }
