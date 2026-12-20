@@ -17,7 +17,7 @@ From top to bottom:
 3. **Keep an eye on (N)**, folded: bots that look stuck but nothing waits on you, one line of reason each.
 4. **Done today (N)**, folded.
 5. **Team**, folded: each bot with one status (*Needs you*, *Keep an eye on*, *Working*, *Waiting*, *No work*), what it is on now, and open / done-today counts.
-6. A footer with a **History** link: the old timeline (the last 24 hours or 7 days, one lane per bot, with helper runs, scheduled checks and task events). It stays as it was for now.
+6. A footer with a **Timeline** link: the old timeline (the last 24 hours or 7 days, one lane per bot, with helper runs, scheduled checks and task events). It stays as it was for now.
 
 The old pixel-art office is still there as an easter egg: add `?view=office` to the page address. It is not in the navigation.
 
@@ -55,7 +55,7 @@ Each rule uses a structured field first and falls back to text matching (Chinese
 
 ### History, direction and idle spinning
 
-The model carries three things per bot. The page shows them in the **Spinning idle** section (only when a bot is spinning, open by default, right under the cards, each row with a "History · direction →" button), in the "Spinning" sentence under the big answer, and in the **bot panel**: click a bot in the Team list (or that button) to open it on the right (at the bottom on a phone), or link to it with `#bot=<name>`. Esc closes it and puts the focus back on the button. The panel holds the spin check (the rules that match, with their evidence, or why the bot is not spinning), the direction, and the last 14 days; a PR's state there is what Orca last saw, not a live lookup. They come only from Orca (no `gh`, no network).
+The model carries three things per bot. The page shows them in the **Spinning idle** section (only when a bot is spinning, open by default, right under the cards, each row with a "Details →" button), in the "Spinning" sentence under the big answer, and in the **bot panel**: click a bot in the Team list (or that button) to open it on the right (at the bottom on a phone), or link to it with `#bot=<name>`. Esc closes it and puts the focus back on the button. The panel holds the spin check (the rules that match, with their evidence, or why the bot is not spinning), the direction, and the last 14 days; a PR's state there is what Orca last saw, not a live lookup (the panel says so once above the list; a redacted page shows only open, merged, closed or draft). They come only from Orca (no `gh`, no network).
 
 - **History**: done and canceled tasks closed in the last 14 days, with their PRs (`pr` links, and PRs Orca attached to a helper), the PR state Orca last saw (marked `pr_state_source: "orca_last_seen"`; it is not a live lookup), the cancel reason (`closeNote`), and how long each took (created → closed, plus total helper time).
 - **Direction**, as facts side by side with no score: what the bot is for (`specialty` in `orca bot list`), its In progress tasks with their "done means" (`doneMeans`), and which repos the PRs of its 5 newest done tasks with a PR went to (canceled tasks do not count; repo names compare case-insensitively). Cancel reasons, purpose and done-means are cleaned like other notes (links, ids and hashes removed) and clipped.
@@ -141,7 +141,7 @@ python3 monitor.py --serve          # Windows: double-click monitor-serve.cmd
 
 This starts a small web server on `http://127.0.0.1:8765/` (this machine only) and opens the page in your browser. No Orca automation, scheduled task or background service is needed. Close the window (or press Ctrl+C) to stop it.
 
-- **Fresh while you look.** The open page asks the server for new data every 10 seconds and swaps the content in place, without a full reload; the view (inbox, History or Office), the 24 h / 7 d choice and open lists stay as they were. A line under the header says how many seconds ago the data was read.
+- **Fresh while you look.** The open page asks the server for new data every 10 seconds and swaps the content in place, without a full reload; the view (inbox, Timeline or Office), the 24 h / 7 d choice and open lists stay as they were. A line under the header says how many seconds ago the data was read.
 - **Nothing runs when nobody looks.** Orca is read only when a page asks. A hidden tab (minimized, or another tab in front) stops asking, and asks again the moment you come back. With no page open the server just sleeps.
 - **A cap on Orca reads.** One read is reused for `--ttl` seconds (default 30, minimum 5), however many tabs are open; requests that arrive during a read wait for that same read. So the data on screen is at most about `ttl` + 10 seconds plus one read old (about 45 seconds with the defaults), and Orca is read at most once every 30 seconds.
 - **Failures do not break the page.** If a read fails, the page keeps the last good data and shows the error and its time next to the age; a failed read also waits `ttl` before the next try. If the server itself stops, the page says so and keeps the last data. Before the first successful read you see a short "could not read Orca yet" page that retries by itself.
@@ -198,7 +198,7 @@ python3 scripts/privacy_check.py --commits
 
 這是 Orca bot 團隊的本機工作進度監控頁。它透過 Orca CLI 只讀各 bot 的工作與定時檢查紀錄，產生一個自給自足的 HTML 檔。頁面不載入外部資源，離線也能開，只需要 Python 3 標準函式庫。
 
-- **一打開就回答「有沒有事要我做」**：最上面一句大字（「有 3 件事要你處理」或「沒有要你處理的事」）加一行補充；下面每件事一張卡片，等最久的在最上面、第一張加框；每張卡片一行原因和一個按鈕（回答／催一下／解除卡住）。工作有 PR 或網址連結時按鈕直接打開它；沒有的話按鈕寫「回答：複製指令」這類字樣，會複製 `orca bot item show <n>`，並在卡片上提示貼到終端機執行；`--redact` 時按鈕只是標籤。再往下是收合的「要留意（N）」「今天完成（N）」「團隊」，頁尾有「歷史」連結（舊的時間軸）。舊的辦公室畫面保留成彩蛋：網址加 `?view=office`。
+- **一打開就回答「有沒有事要我做」**：最上面一句大字（「有 3 件事要你處理」或「沒有要你處理的事」）加一行補充；下面每件事一張卡片，等最久的在最上面、第一張加框；每張卡片一行原因和一個按鈕（回答／催一下／解除卡住）。工作有 PR 或網址連結時按鈕直接打開它；沒有的話按鈕寫「回答：複製指令」這類字樣，會複製 `orca bot item show <n>`，並在卡片上提示貼到終端機執行；`--redact` 時按鈕只是標籤。再往下是收合的「要留意（N）」「今天完成（N）」「團隊」，頁尾有「時間軸」連結（舊的時間軸）。舊的辦公室畫面保留成彩蛋：網址加 `?view=office`。
 - **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
 - **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉（原本頁面最下方的長說明已移到那裡）；每張卡片自帶一行原因。
 - **紀錄、方向與空轉**（畫面：有 bot 空轉時，答案下面一句「🌀 有 N 個 bot 在空轉」，卡片下方展開「空轉」區塊；團隊裡每個 bot 是一顆按鈕，點一下在右側（手機在底部）打開面板：空轉檢查、方向、最近 14 天；網址加 `#bot=<名稱>` 可以直接打開，Esc 關閉並把焦點放回原按鈕；PR 狀態是 Orca 最後看到的，不是即時查詢）：每個 bot 的 14 天紀錄（完成／取消、PR 與 Orca 記下的 PR 狀態、取消原因、耗時）；方向只並列事實、不打分數（用途、進行中工作與「完成的定義」、最近 PR 集中在哪些 repo）；空轉三條規則 S1（24 小時內真的叫醒 agent ≥ 3 次但工作都沒動）、S2（同一個定時工作最近 3 次都失敗）、S3（同一件工作 48 小時內、最後一次狀態變更之後 ≥ 4 個分身結束且沒產出 PR；你在該工作上有任何動作就重新計算，不算進展）。門檻在 `thresholds` 的 `spin_runs`、`spin_failures`、`spin_attempts`、`spin_window_hours`。有監看的等待、等你回答、你暫停（只看 Planned）或 snooze、bot 暫停、`skipped_precheck` 都不算空轉；沒有監看的等待仍可能算進 S1。少於每 24 小時跑一次的定時工作可能不會觸發 S2。只讀 Orca，不呼叫 `gh`。

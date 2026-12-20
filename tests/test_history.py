@@ -259,7 +259,11 @@ class PageUnchangedTests(unittest.TestCase):
     def test_new_model_keys_only_change_what_they_feed(self):
         import re
         demo = load_demo()
-        keep = (r'<ol class="acts".*?</ol>', r'id="sec-attention".*?</details>', r'id="sec-done".*?</details>')
+        # The cards and folded lists, and also everything around them that the new keys must not reach: the head, the
+        # header, the answer headline (not its spin sentence), and the footer.
+        keep = (r'<head>.*?</head>', r'<header class="top">.*?</header>', r'<h1 id="answer">.*?</h1>',
+                r'<footer class="foot">.*?</footer>',
+                r'<ol class="acts".*?</ol>', r'id="sec-attention".*?</details>', r'id="sec-done".*?</details>')
         for lang in ("en", "zh-TW"):
             for redact in (False, True):
                 c = {**cfg(), "language": lang, "title": demo["title"]}
@@ -273,8 +277,9 @@ class PageUnchangedTests(unittest.TestCase):
                 self.assertNotIn('id="sec-spin"', bare)
                 self.assertNotIn('class="spinnote"', bare)
                 for pattern in keep:
-                    self.assertEqual(re.search(pattern, page, re.S).group(0), re.search(pattern, bare, re.S).group(0),
-                                     (lang, redact, pattern))
+                    a, b = re.search(pattern, page, re.S), re.search(pattern, bare, re.S)
+                    self.assertIsNotNone(a, (lang, redact, pattern))
+                    self.assertEqual(a.group(0), b.group(0), (lang, redact, pattern))
 
 
 

@@ -84,15 +84,22 @@ def human_span(hours, t):
     assets/app.js repeats this for the "made ... ago" line; keep the two the same.
     """
     h = max(0.0, float(hours))
+    # The unit is picked from the rounded number, so 59.5 minutes reads "1 hour", not "60 min".
     if h < 1:
-        return t("span_min", n=max(1, _round(h * 60)))
+        n = max(1, _round(h * 60))
+        if n < 60:
+            return t("span_min", n=n)
     if h < 48:
-        return t("span_hour", n=_round(h))
+        n = _round(h)
+        if n < 48:
+            return t("span_hour", n=n)
     d = h / 24
-    if d < 60:
-        return t("span_day", n=_round(d))
-    if d < 730:
-        return t("span_month", n=_round(d / 30.4375))
+    n = _round(d)
+    if n < 60:
+        return t("span_day", n=n)
+    n = _round(d / 30.4375)
+    if n < 24:
+        return t("span_month", n=n)
     return t("span_year", n=_round(d / 365.25))
 
 
@@ -387,15 +394,26 @@ def _repo_name(r, t):
     return t["repo_ref_redacted"].format(n=r["repo_id"]) if r.get("repo") is None else r["repo"]
 
 
-def _pr_text(pr, t):
-    ref = t["pr_hidden"] if pr.get("repo") is None or pr.get("number") is None else f'{pr["repo"]}#{pr["number"]}'
-    text = t["hist_pr"].format(ref=ref)
+PR_STATES = ("open", "merged", "closed", "draft")
+
+
+def _pr_state(pr, t, red):
+    """The PR's state in words, or "". A redacted page shows only the four known states: any other string is
+    Orca free text and stays off the page."""
     state = pr.get("state")
     if not state or not isinstance(state, str):
-        return text
-    key = "pr_state_" + state.strip().lower()
-    label = t[key] if key in ("pr_state_open", "pr_state_merged", "pr_state_closed") else _clip_text(state, 24)
-    return t["hist_pr_state"].format(pr=text, state=label)
+        return ""
+    low = state.strip().lower()
+    if low in PR_STATES:
+        return t["pr_state_" + low]
+    return "" if red else _clip_text(state, 24)
+
+
+def _pr_text(pr, t, red):
+    ref = t["pr_hidden"] if pr.get("repo") is None or pr.get("number") is None else f'{pr["repo"]}#{pr["number"]}'
+    text = t["hist_pr"].format(ref=ref)
+    state = _pr_state(pr, t, red)
+    return t["hist_pr_state"].format(pr=text, state=state) if state else text
 
 
 def _panel_spin(b, model, t, clock):
@@ -440,9 +458,13 @@ def _panel_history(b, model, t, clock):
     if not rows:
         return f'<p class="empty">{e(t["hist_empty"].format(days=h.get("days", 14)))}</p>'
     lis = []
+    red = model["redacted"]
+    states = False
     for r in rows[:PANEL_ROWS]:
         done = r["outcome"] == "done"
-        extra = "".join(f'<small>{e(_pr_text(p, t))}</small>' for p in r.get("prs") or [])
+        prs = r.get("prs") or []
+        states = states or any(_pr_state(p, t, red) for p in prs)
+        extra = "".join(f'<small>{e(_pr_text(p, t, red))}</small>' for p in prs)
         if r.get("reason"):
             extra += f'<small>{e(t["hist_reason"].format(text=r["reason"]))}</small>'
         if r.get("duration_hours") is not None:
@@ -453,7 +475,9 @@ def _panel_history(b, model, t, clock):
             f'<span class="m">{_time(clock, r["closed_at"])}</span></li>')
     more = len(rows) - PANEL_ROWS
     tail = f'<p class="hint">{e(t("hist_more", n=more))}</p>' if more > 0 else ""
-    return f'<ul class="rows hist">{"".join(lis)}</ul>{tail}'
+    # "as last seen by Orca" once for the whole list, not on every row
+    note = f'<p class="hint">{e(t["hist_pr_note"])}</p>' if states else ""
+    return f'<ul class="rows hist">{"".join(lis)}</ul>{note}{tail}'
 
 
 def render_panel(i, b, model, t, clock):
@@ -469,6 +493,7 @@ def render_panel(i, b, model, t, clock):
         f' aria-labelledby="{pid}-h" tabindex="-1" hidden>'
         f'<div class="bp-head"><h2 id="{pid}-h">{e(b["name"])}</h2>'
         f'<button type="button" class="bp-close" data-bp-close>{e(t["panel_close"])} ✕</button></div>'
+        f'<p class="bp-stale" role="status">{e(t["panel_stale"])}</p>'
         f'<p class="bp-state"><span class="st st-{st}">{e(t["st_" + st])}</span> <span aria-hidden="true">·</span> {paused}{e(_clip_text(doing, TITLE_MAX))}</p>'
         f'<section aria-labelledby="{pid}-s"><h3 id="{pid}-s"><span aria-hidden="true">🌀</span> {e(t["panel_spin_h"])}</h3>'
         f'{_panel_spin(b, model, t, clock)}</section>'

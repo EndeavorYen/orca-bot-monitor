@@ -115,15 +115,22 @@
       if (done) ok(); else fail(new Error("copy"));
     });
   }
-  // The note after a copy. A success is a toast at the bottom of the window (the top when its card is down there):
-  // it covers nothing of the card, pushes nothing, and lets clicks through. A failure stays on its card, in the
-  // flow, so the command in it can be selected and the button can be tried again.
+  // The note after a copy, success or failure alike: a small card of its own that floats just under the card of the
+  // button that was clicked (above it when the window has no room below), left of the button column when there is
+  // room, so the buttons of the cards around it stay reachable. It covers nothing of its own card, pushes nothing,
+  // and keeps the button free to try again. A success lets clicks through; a failure can be selected.
   function placeNote(note) {
     var card = note.closest(".act-card");
-    note.classList.remove("top");
-    if (!card || note.classList.contains("bad")) return;
-    var n = note.getBoundingClientRect(), c = card.getBoundingClientRect();
-    if (n.top < c.bottom && n.bottom > c.top) note.classList.add("top");
+    if (!card) return;
+    var c = card.getBoundingClientRect(), btn = card.querySelector(".go");
+    var b = btn ? btn.getBoundingClientRect() : c;
+    var w = note.offsetWidth, h = note.offsetHeight;
+    var below = c.bottom + 4, up = c.top - 4 - h;
+    var top = below + h > window.innerHeight - 8 && up >= 8 ? up : below;
+    note.classList.toggle("up", top === up && up !== below);
+    var left = b.left - 8 - w >= 8 ? b.left - 8 - w : Math.min(b.right - w, window.innerWidth - w - 8);
+    note.style.left = Math.max(8, left) + "px";
+    note.style.top = top + "px";
   }
   function showNote(note, text, good) {
     note.textContent = text;
@@ -166,11 +173,20 @@
   function unit(key, n) { return spans[key][n === 1 ? 0 : 1].replace("{n}", n); }
   function humanSpan(h) {
     h = Math.max(0, h);
-    if (h < 1) return unit("min", Math.max(1, round(h * 60)));
-    if (h < 48) return unit("hour", round(h));
+    var n;
+    if (h < 1) {
+      n = Math.max(1, round(h * 60));
+      if (n < 60) return unit("min", n);
+    }
+    if (h < 48) {
+      n = round(h);
+      if (n < 48) return unit("hour", n);
+    }
     var d = h / 24;
-    if (d < 60) return unit("day", round(d));
-    if (d < 730) return unit("month", round(d / 30.4375));
+    n = round(d);
+    if (n < 60) return unit("day", n);
+    n = round(d / 30.4375);
+    if (n < 24) return unit("month", n);
     return unit("year", round(d / 365.25));
   }
   function madeAgo() {
@@ -189,6 +205,7 @@
   // the focus goes back to the button that opened it. Every bot's panel is already in the page (hidden).
   var panelState = null;  // {name, opener}: kept in the script, because a live refresh replaces the panels
   function botFromHash() {
+    if (root.getAttribute("data-view") !== "inbox") return null;  // #history&bot=... is the timeline: no panel
     var m = /(?:^|&)bot=([^&]*)/.exec((location.hash || "").replace(/^#/, ""));
     if (!m) return null;
     try { return decodeURIComponent(m[1]); } catch (err) { return null; }

@@ -76,7 +76,8 @@ def spin_world():
     nova = many_done(200, 28, "api") + [closed(300, "canceled", 5, 9, title="Try the old parser",
                                               closeNote="superseded by the importer")]
     nova.append(closed(301, "done", 6, 10, title="Odd state", links=[pr_link("acme/web#9", "weird")]))
-    nova.append(closed(302, "done", 7, 11, title="Closed PR", links=[pr_link("acme/web#10", "closed")]))
+    nova.append(closed(302, "done", 7, 11, title="Closed PR",
+                       links=[pr_link("acme/web#10", "closed"), pr_link("acme/web#12", "DRAFT")]))
     kai = many_done(400, 33, "docs")
     zed = []   # one wake-up only: spinning just when the threshold is 1
     pip = [item(40, "in_progress", 1, links=[worker("completed", 10, 9)], title="One try")]
@@ -89,6 +90,16 @@ def spin_world():
         b["purpose"] = {"Atlas": "Owns the plan", "Vega": "Sends the digest", "Juno": "Keeps the exporter fast",
                         "Rigel": "Fixes slow queries", "Mira": "Maintains the docs"}.get(b["name"])
     return s
+
+
+def long_world():
+    """Rows that are as wide as they can be: long titles and reasons, PR refs, canceled and done."""
+    title = "A very long task title that goes on and on and on " * 3
+    rows = [closed(1, "canceled", 5, 9, title=title, closeNote="a long reason " * 12,
+                   links=[pr_link("acme/some-really-long-repository-name#12345", "merged")]),
+            closed(2, "done", 30, 40, title=title, links=[pr_link("acme/some-really-long-repository-name#2", "open")]),
+            closed(3, "done", 200, 230, title="Short"), closed(4, "canceled", 1000, 1100, title="Old and short")]
+    return snap(rows)
 
 
 def spin_snapshots():
@@ -144,7 +155,8 @@ class SpinSectionTest(unittest.TestCase):
         self.assertIn("Failed 3 times in a row, the latest 4 hours ago.", spin)
         self.assertIn("Evidence: the last 3 runs all failed, latest error: Agent did not respond before the timeout", spin)
         self.assertIn('data-bot="Orion"', spin)
-        self.assertIn("History · direction →", spin)
+        self.assertIn("Details →", spin)
+        self.assertNotIn("History", visible_text(spin))
         text = visible_text(spin)
         for code in ("S1", "S2", "S3", "dispatch_failed"):
             self.assertNotIn(code, text)
@@ -153,7 +165,7 @@ class SpinSectionTest(unittest.TestCase):
     def test_demo_row_in_chinese(self):
         page = render_page(analyze(load_demo(), cfg()), lang="zh-TW")
         spin = spin_html(page)
-        for text in ("空轉（1）", "同樣的失敗一再重複", "連續失敗 3 次，最近一次在 4 小時前。", "歷史・方向 →", "依據：最近 3 次執行全部失敗"):
+        for text in ("空轉（1）", "同樣的失敗一再重複", "連續失敗 3 次，最近一次在 4 小時前。", "詳情 →", "依據：最近 3 次執行全部失敗"):
             self.assertIn(text, spin)
 
     def test_answer_subline_counts_bots_with_count_forms(self):
@@ -174,12 +186,12 @@ class SpinSectionTest(unittest.TestCase):
     def test_each_rule_names_what_it_spins_on(self):
         spin = html.unescape(spin_html(build(spin_world())))
         self.assertIn("The schedule keeps waking it, but nothing changes", spin)
-        self.assertIn("Helpers keep retrying with no progress", spin)
+        self.assertIn("It keeps retrying the same task with no progress", spin)
         self.assertIn("<b>Atlas</b> · Sweep", spin)
         self.assertIn("<b>Vega</b> · Digest", spin)
         self.assertIn("<b>Juno</b> · task 10 · Port the exporter", spin)
-        self.assertIn("Woke a helper 3 times in the last 24 hours, and none of Vega's tasks changed.", spin)
-        self.assertIn("4 helpers tried this in the last 2 days and none left a PR. The task status never changed.", spin)
+        self.assertIn("Its schedule started it 3 times in the last 24 hours, and none of Vega's tasks changed.", spin)
+        self.assertIn("It tried this task 4 times in the last 2 days and none left a PR. The task status never changed.", spin)
         self.assertIn("Counting started when you last replied.", spin)
         self.assertIn("Counting started at the last status change.", spin)
         self.assertIn("no change recorded on its tasks", spin)
@@ -191,9 +203,9 @@ class SpinSectionTest(unittest.TestCase):
     def test_singular_forms(self):
         spin = spin_html(build(spin_world(), cfg(spin_runs=1, spin_failures=1, spin_attempts=1)))
         self.assertIn("The last run failed 1 hour ago.", spin)
-        self.assertIn("Woke a helper 1 time in the last 24 hours", spin)
-        self.assertIn("1 wake-up in the last 24 hours", spin)
-        self.assertIn("1 helper tried this", spin)
+        self.assertIn("Its schedule started it 1 time in the last 24 hours", spin)
+        self.assertIn("started by its schedule 1 time in the last 24 hours", spin)
+        self.assertIn("It tried this task 1 time", spin)
         self.assertIn("the last run failed", spin)
 
     def test_oldest_first(self):
@@ -217,7 +229,8 @@ class TeamTest(unittest.TestCase):
         self.assertEqual(sorted(names), sorted(b["name"] for b in load_demo()["bots"]))
         self.assertIn('<span class="st st-act">Needs you</span>', team)
         self.assertIn("Working on: Speed up nightly export", team)
-        self.assertEqual(team.count("History · direction →"), 8)
+        self.assertEqual(team.count("Details →"), 8)
+        self.assertNotIn("History", visible_text(team))
         self.assertEqual(team.count("spinflag"), 1)
         self.assertRegex(team, r'data-bot="Orion"[^>]*>.*?spinflag')
 
@@ -226,20 +239,45 @@ class TeamTest(unittest.TestCase):
         team = team[team.index('id="sec-team"'):]
         self.assertIn("要你處理", team)
         self.assertIn("🌀</span> 空轉中", team)
-        self.assertIn("歷史・方向 →", team)
+        self.assertIn("詳情 →", team)
+        self.assertNotIn("歷史", visible_text(team))
 
 
 class HumanSpanTest(unittest.TestCase):
     CASES = [(0.01, "1 min", "1 分鐘"), (0.2, "12 min", "12 分鐘"), (1, "1 hour", "1 小時"), (1.4, "1 hour", "1 小時"),
-             (40, "40 hours", "40 小時"), (47.6, "48 hours", "48 小時"), (48, "2 days", "2 天"),
+             (40, "40 hours", "40 小時"), (47.4, "47 hours", "47 小時"), (47.6, "2 days", "2 天"), (48, "2 days", "2 天"),
              (6 * 24, "6 days", "6 天"), (59 * 24, "59 days", "59 天"), (60 * 24, "2 months", "2 個月"),
-             (285.1 * 24, "9 months", "9 個月"), (729 * 24, "24 months", "24 個月"), (730 * 24, "2 years", "2 年"),
-             (-5, "1 min", "1 分鐘")]
+             (285.1 * 24, "9 months", "9 個月"), (729 * 24, "2 years", "2 年"), (730 * 24, "2 years", "2 年"),
+             (-5, "1 min", "1 分鐘"),
+             # the unit follows the rounded number: 59.5 min is "1 hour", 59.5 days is "2 months"
+             (59.4 / 60, "59 min", "59 分鐘"), (59.6 / 60, "1 hour", "1 小時"), (59.9 / 60, "1 hour", "1 小時"),
+             (59.4 * 24, "59 days", "59 天"), (59.6 * 24, "2 months", "2 個月"), (59.9 * 24, "2 months", "2 個月"),
+             (23.4 * 30.4375 * 24, "23 months", "23 個月"), (23.6 * 30.4375 * 24, "2 years", "2 年")]
 
     def test_rounded_to_one_unit_in_both_languages(self):
         for hours, en, zh in self.CASES:
             self.assertEqual(human_span(hours, strings("en")), en, hours)
             self.assertEqual(human_span(hours, strings("zh-TW")), zh, hours)
+
+    def test_no_label_ever_names_a_unit_that_the_next_one_would_replace(self):
+        # Never "60 min", "48 hours", "60 days" or "24 months": walk the whole range in small steps.
+        for lang in LANGS:
+            t = strings(lang)
+            seen = set()
+            for k in range(0, 20000):
+                text = human_span(k * 0.05 * (1 + k / 400), t)  # 0 h to many years, finer at the start
+                seen.add(text)
+            nums = {(re.sub(r"\D+", "", s), re.sub(r"[\d\s]+", "", s)) for s in seen}
+            for n, unit in nums:
+                n = int(n)
+                if unit in ("min", "分鐘"):
+                    self.assertLess(n, 60, (lang, n, unit))
+                elif unit in ("hour", "hours", "小時"):
+                    self.assertLess(n, 48, (lang, n, unit))
+                elif unit in ("day", "days", "天"):
+                    self.assertLess(n, 60, (lang, n, unit))
+                elif unit in ("month", "months", "個月"):
+                    self.assertLess(n, 24, (lang, n, unit))
 
     def test_285_days_reads_as_months_on_the_page(self):
         s = snap([item(1, "planned", 285.1 * 24, title="Ancient"), item(2, "needs_you", 3)])
@@ -276,23 +314,24 @@ class PanelContentTest(unittest.TestCase):
                      "task 120 · Speed up nightly export", "Nightly export finishes in under 20 minutes three nights in a row",
                      "Its last 4 finished tasks with a PR touched: acme/data-pipeline (3), acme/docs-site (1).",
                      "Last 14 days", "7 done, 1 canceled",
-                     "PR acme/data-pipeline#88 · merged (as last seen by Orca)",
-                     "PR acme/data-pipeline#80 · open (as last seen by Orca)",
+                     "PR acme/data-pipeline#88 · merged", "PR acme/data-pipeline#80 · open",
+                     "PR states are as last seen by Orca.",
                      "Canceled", "task 172 · Move export to the new cluster", "Reason: Owner: not this quarter",
                      "took 7 hours"):
             self.assertIn(text, orion)
+        self.assertEqual(orion.count("as last seen by Orca"), 1)  # once for the list, not on each row
 
     def test_orion_panel_zh(self):
         orion = panel_html(self.demo_page("zh-TW"), "Orion")
         for text in ("空轉檢查", "方向", "最近 14 天", "完成 7、取消 1", "取消", "原因：Owner: not this quarter",
-                     "PR acme/data-pipeline#88 · 已合併（Orca 最後看到的狀態）", "花了 7 小時",
+                     "PR acme/data-pipeline#88 · 已合併", "PR 的狀態是 Orca 最後看到的。", "花了 7 小時",
                      "最近完成且有 PR 的 4 件工作，動到：acme/data-pipeline (3)、acme/docs-site (1)。"):
             self.assertIn(text, orion)
 
     def test_not_spinning_says_why(self):
         demo = self.demo_page()
         self.assertIn("Not spinning: it is waiting on your answer.", panel_html(demo, "Vega"))
-        self.assertIn("Not spinning: a helper is working on it right now.", panel_html(demo, "Atlas"))
+        self.assertIn("Not spinning: it is being worked on right now.", panel_html(demo, "Atlas"))
         self.assertIn("Not spinning: it is waiting and a scheduled check is watching, you paused some of its work.",
                       panel_html(demo, "Mira"))
         self.assertIn("Not spinning: no rule matches.", panel_html(demo, "Nova"))
@@ -330,8 +369,21 @@ class PanelContentTest(unittest.TestCase):
 
     def test_pr_state_is_labelled_and_unknown_states_pass_through(self):
         nova = panel_html(build(spin_world()), "Nova")
-        self.assertIn("PR acme/web#10 · closed (as last seen by Orca)", nova)
-        self.assertIn("PR acme/web#9 · weird (as last seen by Orca)", nova)
+        self.assertIn("PR acme/web#10 · closed", nova)
+        self.assertIn("PR acme/web#12 · draft", nova)
+        self.assertIn("PR acme/web#9 · weird", nova)
+        self.assertEqual(nova.count("as last seen by Orca"), 1)
+        self.assertEqual(panel_html(build(spin_world(), lang="zh-TW"), "Nova").count("Orca 最後看到的"), 1)
+        self.assertIn("PR acme/web#12 · 草稿", panel_html(build(spin_world(), lang="zh-TW"), "Nova"))
+        # no PR with a state in the list: no caveat either
+        self.assertNotIn("as last seen", panel_html(build(spin_world()), "Atlas"))
+
+    def test_every_panel_has_a_stale_notice_that_stays_hidden_until_the_page_says_so(self):
+        for lang, text in (("en", "Orca could not be read just now, so this may be out of date."),
+                           ("zh-TW", "剛才讀不到 Orca，這裡的內容可能已經過時。")):
+            page = self.demo_page(lang)
+            self.assertEqual(page.count('class="bp-stale"'), 8)
+            self.assertIn(text, panel_html(page, "Orion"))
 
     def test_markup_in_names_is_escaped(self):
         s = snap([item(1, "in_progress", 1, title='<img src=x onerror=alert(1)> "quoted"')],
@@ -346,7 +398,7 @@ class PanelContentTest(unittest.TestCase):
 class RedactPanelTest(unittest.TestCase):
     SECRETS = ("Owns the plan", "Plan is signed off", "Exports match golden files", "Port the exporter", "Quiet plan",
                "superseded by the importer", "Try the old parser", "Agent did not respond", "acme/", "Finished 2",
-               "Sweep", "Digest", "Slow query", "Docs sweep")
+               "Sweep", "Digest", "Slow query", "Docs sweep", "weird")
 
     def test_spin_world_leaks_nothing_in_any_language(self):
         s = spin_world()
@@ -378,11 +430,67 @@ class RedactPanelTest(unittest.TestCase):
             self.assertIn("PR (hidden)" if lang == "en" else "PR （已隱藏）", orion)
             self.assertIn("repo #1" if lang == "en" else "repo #1", orion)
 
+    def test_redacted_page_shows_only_the_four_known_pr_states(self):
+        for lang, hidden, states in (("en", "PR (hidden)", ("closed", "draft")),
+                                     ("zh-TW", "PR （已隱藏）", ("已關閉", "草稿"))):
+            nova = panel_html(build(spin_world(), lang=lang, redact=True), "Nova")
+            for state in states:
+                self.assertIn(f"{hidden} · {state}", nova, lang)
+            self.assertNotIn("weird", nova)
+            self.assertIn(f"{hidden}</small>", nova)  # the odd one is still a PR, with no state said
+        # whatever the string is, in any case and padding
+        for odd in ("weird-ZQSENT", "ZQSENT with text", "", "  ", None, 7, "OPEN ", "Merged"):
+            s = spin_world()
+            for items in s["items"].values():
+                for i in items:
+                    for link in i.get("links") or []:
+                        if (link.get("pr") or {}).get("state") == "weird":
+                            link["pr"]["state"] = odd
+            for lang in LANGS + ("pseudo",):
+                self.assertNotIn("ZQSENT", build(s, lang=lang, redact=True), (lang, odd))
+        ok = spin_world()
+        for items in ok["items"].values():
+            for i in items:
+                for link in i.get("links") or []:
+                    if (link.get("pr") or {}).get("state") == "weird":
+                        link["pr"]["state"] = "OPEN "
+        self.assertIn("PR (hidden) · open", panel_html(build(ok, redact=True), "Nova"))  # case and padding are fine
+
     def test_redacted_rows_name_only_stand_ins(self):
         spin = spin_html(build(spin_world(), redact=True))
         self.assertIn("task #", spin)
         self.assertIn("schedule #", spin)
         self.assertNotIn("Evidence: the last 3 runs all failed, latest error", spin)
+
+
+class WordingTest(unittest.TestCase):
+    CJK = "[\u3400-\u9fff]"
+
+    def test_no_space_between_a_span_and_the_cjk_that_follows_it(self):
+        from botmonitor.i18n import STRINGS
+        bad = [k for k, v in STRINGS["zh-TW"].items()
+               if re.search(r"\{(?:span|ago|age|decided|quiet|since)\} " + self.CJK, v)]
+        self.assertEqual(bad, [])
+
+    def test_no_space_between_two_cjk_characters_on_any_zh_page(self):
+        for snapshot in (load_demo(), spin_world()):
+            for redact in (False, True):
+                page = build(snapshot, lang="zh-TW", redact=redact)
+                text = re.sub(r"<[^>]+>", "\x00", html.unescape(re.sub(r"<(script|style).*?</\1>", "", page, flags=re.S)))
+                hits = re.findall(self.CJK + r" +" + self.CJK, text)
+                self.assertEqual(hits, [], redact)
+
+    def test_spin_text_uses_plain_words(self):
+        for lang, banned, next_h in (("en", ("helper", "wake-up", "woke", "dispatch"), "Direction"),
+                                     ("zh-TW", ("分身", "dispatch"), "方向")):
+            for c in (cfg(), cfg(spin_runs=1, spin_failures=1, spin_attempts=1)):
+                page = build(spin_world(), c, lang=lang)
+                checked = [visible_text(spin_html(page))]
+                for name in ("Atlas", "Juno", "Mira", "Rigel", "Vega"):  # each panel's "Spin check" part
+                    checked.append(visible_text(panel_html(page, name)).split(next_h)[0])
+                for text in checked:
+                    for word in banned:
+                        self.assertNotIn(word, text.lower(), (lang, word))
 
 
 class WholeNumbersTest(unittest.TestCase):
@@ -452,7 +560,9 @@ class SpinPanelBrowserTest(unittest.TestCase):
         cls.browser = cls.pw.chromium.launch()
         demo = load_demo()
         cls.urls = _static_pages(cls.tmp.name, [("en", demo, "en"), ("zh", demo, "zh-TW"), ("pseudo", demo, "pseudo"),
-                                                ("world", spin_world(), "en"), ("world-pseudo", spin_world(), "pseudo")])
+                                                ("world", spin_world(), "en"), ("world-pseudo", spin_world(), "pseudo"),
+                                                ("long", long_world(), "en"), ("long-zh", long_world(), "zh-TW"),
+                                                ("long-pseudo", long_world(), "pseudo")])
 
     @classmethod
     def tearDownClass(cls):
@@ -576,35 +686,58 @@ class SpinPanelBrowserTest(unittest.TestCase):
 
     # --- the notes after a copy
 
-    def test_copied_note_never_covers_its_card_or_pushes_the_next_one(self):
-        clip = dict(permissions=["clipboard-read", "clipboard-write"])
+    def copy_round(self, fail, w, h):
+        """Click the first three copy buttons (each card scrolled near the bottom edge) and check the note after each."""
+        ctx = self.browser.new_context(viewport={"width": w, "height": h},
+                                       **({} if fail else dict(permissions=["clipboard-read", "clipboard-write"])))
+        self.addCleanup(ctx.close)
+        if fail:
+            ctx.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => Promise.reject(new Error('no'))}});"
+                                "document.execCommand = () => false;")
+        pg = ctx.new_page()
+        pg.goto(self.urls["en"])
+        for n in (1, 2, 3):
+            card = pg.locator(f".act-card:nth-child({n})")
+            pg.keyboard.press("Escape")  # a failure note stays until it is dismissed
+            pg.evaluate("""n => { const c = document.querySelector(`.act-card:nth-child(${n})`);
+                window.scrollTo(0, window.scrollY + c.getBoundingClientRect().bottom - innerHeight + 24); }""", n)
+            pg.wait_for_timeout(100)
+            nxt = pg.locator(f".act-card:nth-child({n + 1})")
+            before = nxt.bounding_box()["y"] if nxt.count() else None
+            height = card.bounding_box()["height"]
+            card.locator(".go").click()
+            note = card.locator(".copied")
+            note.wait_for(state="visible", timeout=3000)
+            self.assertEqual("bad" in note.get_attribute("class").split(), fail)
+            r = pg.evaluate("""n => { const c = document.querySelector(`.act-card:nth-child(${n})`);
+                const note = c.querySelector('.copied').getBoundingClientRect(), box = c.getBoundingClientRect();
+                const b = c.querySelector('.go').getBoundingClientRect();
+                const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+                const gap = Math.max(0, b.top - note.bottom, note.top - b.bottom);  // vertical distance to the button
+                const hx = Math.max(0, b.left - note.right, note.left - b.right);   // horizontal distance
+                return {overlap: note.top < box.bottom && note.bottom > box.top, onButton: !!hit.closest('.go'),
+                        inView: note.top >= 0 && note.bottom <= innerHeight && note.left >= 0 && note.right <= innerWidth,
+                        gap: gap, hx: hx, over: note.left < b.right && note.right > b.left && note.top < b.bottom && note.bottom > b.top};
+            }""", n)
+            where = (fail, w, n)
+            self.assertFalse(r["overlap"], where)        # nothing of its own card is covered
+            self.assertFalse(r["over"], where)           # nor the button that was clicked
+            self.assertTrue(r["onButton"], where)        # the button can be pressed again
+            self.assertTrue(r["inView"], where)
+            self.assertLessEqual(r["gap"] + r["hx"], 90, where)   # right next to the button, not a screen away
+            self.assertEqual(card.bounding_box()["height"], height, where)
+            if before is not None:
+                self.assertEqual(nxt.bounding_box()["y"], before, where)  # nothing below moved
+            if not fail:
+                self.assertEqual(note.evaluate("n => getComputedStyle(n).pointerEvents"), "none")
+
+    def test_copy_success_note_sits_next_to_its_button_and_pushes_nothing(self):
         for w, h in ((1366, 768), (390, 844)):
-            ctx = self.browser.new_context(viewport={"width": w, "height": h}, **clip)
-            self.addCleanup(ctx.close)
-            pg = ctx.new_page()
-            pg.goto(self.urls["en"])
-            for n in (1, 2, 3):  # also with the card near the bottom edge
-                card = pg.locator(f".act-card:nth-child({n})")
-                pg.evaluate("""n => { const c = document.querySelector(`.act-card:nth-child(${n})`);
-                    window.scrollTo(0, window.scrollY + c.getBoundingClientRect().bottom - innerHeight + 24); }""", n)
-                pg.wait_for_timeout(100)
-                nxt = pg.locator(f".act-card:nth-child({n + 1})")
-                before = nxt.bounding_box()["y"] if nxt.count() else None
-                card.locator(".go").click()
-                note = card.locator(".copied")
-                note.wait_for(state="visible", timeout=3000)
-                r = pg.evaluate("""n => { const c = document.querySelector(`.act-card:nth-child(${n})`);
-                    const note = c.querySelector('.copied').getBoundingClientRect(), box = c.getBoundingClientRect();
-                    const b = c.querySelector('.go').getBoundingClientRect();
-                    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-                    return {overlap: note.top < box.bottom && note.bottom > box.top, onButton: !!hit.closest('.go'),
-                            inView: note.top >= 0 && note.bottom <= innerHeight};
-                }""", n)
-                self.assertFalse(r["overlap"], (w, n))
-                self.assertTrue(r["onButton"], (w, n))
-                self.assertTrue(r["inView"], (w, n))
-                if before is not None:
-                    self.assertEqual(nxt.bounding_box()["y"], before, (w, n))
+            self.copy_round(False, w, h)
+
+    def test_copy_failure_note_sits_next_to_its_button_and_pushes_nothing(self):
+        for w, h in ((1366, 768), (390, 844)):
+            self.copy_round(True, w, h)
 
     def test_failure_note_can_be_selected_and_does_not_block_a_retry(self):
         ctx = self.browser.new_context(viewport={"width": 390, "height": 844})
@@ -632,6 +765,83 @@ class SpinPanelBrowserTest(unittest.TestCase):
         pg.keyboard.press("Escape")
         self.assertFalse(note.is_visible())
 
+    # --- the sheet and its rows
+
+    def test_sheet_header_with_close_stays_in_view_while_the_sheet_scrolls(self):
+        for w, h in ((390, 844), (1366, 768)):
+            pg = self.page("world", w, h, "#bot=Kai")  # 30 history rows: a long sheet
+            panel = pg.locator(".botpanel:not([hidden])")
+            self.assertGreater(panel.evaluate("p => p.scrollHeight - p.clientHeight"), 400, w)
+            panel.evaluate("p => { p.scrollTop = p.scrollHeight; }")
+            r = pg.evaluate("""() => { const p = document.querySelector('.botpanel:not([hidden])'), pr = p.getBoundingClientRect();
+                const head = p.querySelector('.bp-head').getBoundingClientRect(), x = p.querySelector('[data-bp-close]').getBoundingClientRect();
+                const hit = document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2);
+                return {headTop: head.top - pr.top, closeVisible: x.top >= pr.top && x.bottom <= pr.bottom,
+                        closeHit: !!hit.closest('[data-bp-close]'), scrolled: p.scrollTop}; }""")
+            self.assertGreater(r["scrolled"], 300, w)
+            self.assertLessEqual(abs(r["headTop"]), 1, w)       # still at the top of the sheet
+            self.assertTrue(r["closeVisible"], w)
+            self.assertTrue(r["closeHit"], w)                    # and nothing scrolls over it
+            panel.locator("[data-bp-close]").click()
+            self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 0, w)
+
+    def test_history_time_stays_on_the_row_of_its_title_on_a_phone(self):
+        for name, bots in (("long", ("Atlas",)), ("long-zh", ("Atlas",)), ("long-pseudo", ("Atlas",)),
+                           ("en", ("Orion", "Nova")), ("pseudo", ("Orion",)), ("world", ("Nova", "Kai"))):
+            for bot in bots:
+                pg = self.page(name, 390, 844, "#bot=" + bot)
+                rows = pg.evaluate("""() => Array.from(document.querySelectorAll('.botpanel:not([hidden]) .hist li')).map(li => {
+                    const oc = li.querySelector('.oc').getBoundingClientRect(), t = li.querySelector('.t').getBoundingClientRect(),
+                          m = li.querySelector('.m').getBoundingClientRect();
+                    return {ocTop: oc.top, mTop: m.top, mBottom: m.bottom, ocBottom: oc.bottom, tRight: t.right, mLeft: m.left,
+                            title: li.querySelector('.t').innerText.slice(0, 20)};
+                })""")
+                self.assertTrue(rows, (name, bot))
+                for r in rows:
+                    where = (name, bot, r["title"])
+                    self.assertLess(r["mTop"], r["ocBottom"], where)    # on the first line, level with the badge
+                    self.assertGreaterEqual(r["mLeft"], r["tRight"] - 1, where)  # to the right of the title
+                self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 390, (name, bot))
+
+    def test_old_data_dims_the_open_panel_and_says_so_inside_it(self):
+        pg = self.page("en", hash_="#bot=Orion")
+        panel = pg.locator(".botpanel:not([hidden])")
+        notice = panel.locator(".bp-stale")
+        self.assertFalse(notice.is_visible())
+        pg.evaluate("document.documentElement.classList.add('stale')")
+        self.assertTrue(notice.is_visible())
+        self.assertIn("may be out of date", notice.inner_text())
+        first = ".botpanel:not([hidden]) > section"
+        pg.wait_for_function(f"getComputedStyle(document.querySelector('{first}')).opacity < 1")  # it fades in
+        self.assertEqual(float(notice.evaluate("s => getComputedStyle(s).opacity")), 1)  # the notice itself is not dimmed
+        self.assertEqual(float(panel.locator(".bp-head").evaluate("s => getComputedStyle(s).opacity")), 1)  # nor the Close button
+        pg.evaluate("document.documentElement.classList.remove('stale')")
+        self.assertFalse(notice.is_visible())
+        pg.wait_for_function(f"getComputedStyle(document.querySelector('{first}')).opacity == 1")
+
+    def test_the_bot_hash_only_opens_a_panel_on_the_inbox(self):
+        for hash_ in ("#history&bot=Orion", "#bot=Orion&history"):
+            pg = self.page("en", hash_=hash_)
+            inbox_view = pg.evaluate("document.documentElement.dataset.view") == "inbox"
+            self.assertEqual(inbox_view, hash_ == "#bot=Orion&history", hash_)
+            if not inbox_view:
+                self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 0, hash_)
+                self.assertEqual(pg.evaluate("document.querySelectorAll('[inert]').length"), 0, hash_)
+                self.assertTrue(pg.evaluate("document.querySelector('[data-scrim]').hidden"), hash_)
+        pg = self.page("en", hash_="#history")
+        self.assertEqual(pg.evaluate("document.documentElement.dataset.view"), "history")
+        pg.evaluate("location.hash = '#history&bot=Vega'")
+        self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 0)
+        self.assertEqual(pg.evaluate("document.querySelectorAll('[inert]').length"), 0)
+        pg.evaluate("location.hash = '#bot=Vega'")  # back on the inbox the same hash works
+        self.assertEqual(pg.locator(".botpanel:not([hidden])").get_attribute("data-panel-for"), "Vega")
+        pg = self.browser.new_page()
+        self.addCleanup(pg.close)
+        pg.goto(self.urls["en"] + "#bot=Vega")
+        pg.evaluate("location.hash = '#history'")  # leaving for the timeline closes the panel and frees the page
+        self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 0)
+        self.assertEqual(pg.evaluate("document.querySelectorAll('[inert]').length"), 0)
+
     # --- the "made ... ago" line
 
     def test_made_line_warns_when_the_page_is_old_and_matches_the_server_rounding(self):
@@ -646,8 +856,8 @@ class SpinPanelBrowserTest(unittest.TestCase):
             self.addCleanup(clock_pg.close)
             at = lambda ms: datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(milliseconds=ms)
             clock_pg.clock.install(time=at(now))
-            for hours in (0.01, 0.2, 0.9, 1, 1.4, 23.9, 24, 47.4, 47.6, 48, 100, 59 * 24, 60 * 24, 285.1 * 24, 729 * 24,
-                          730 * 24, 1000 * 24):
+            for hours in (0.01, 0.2, 0.9, 59.4 / 60, 59.6 / 60, 1, 1.4, 23.9, 24, 47.4, 47.6, 48, 100, 59.4 * 24, 59.6 * 24,
+                          60 * 24, 285.1 * 24, 23.4 * 30.4375 * 24, 23.6 * 30.4375 * 24, 729 * 24, 730 * 24, 1000 * 24):
                 clock_pg.clock.set_fixed_time(at(round(now + hours * 3600 * 1000)))
                 clock_pg.goto(self.urls[name])
                 want_ago = t["ago_fmt"].format(span=human_span(hours, t))
@@ -704,6 +914,24 @@ class SpinPanelBrowserTest(unittest.TestCase):
         pg.keyboard.press("Escape")  # and the opener is found again in the new page
         self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 0)
         self.assertEqual(pg.evaluate("document.activeElement.dataset.bot"), "Orion")
+
+    def test_live_read_failure_dims_the_open_panel_and_recovery_clears_it(self):
+        state = {"snap": load_demo()}
+        port = self.serve_world(state)
+        pg = self.browser.new_page()
+        self.addCleanup(pg.close)
+        pg.goto(f"http://127.0.0.1:{port}/en/")
+        pg.click('#sec-team button[data-bot="Orion"]')
+        notice = pg.locator(".botpanel:not([hidden]) .bp-stale")
+        self.assertFalse(notice.is_visible())
+        state["fail"] = "Orca is away"
+        pg.wait_for_function("document.documentElement.classList.contains('stale')", timeout=15000)
+        self.assertTrue(notice.is_visible())  # the panel is still open, now with the notice
+        self.assertEqual(pg.locator(".botpanel:not([hidden])").count(), 1)
+        pg.wait_for_function("getComputedStyle(document.querySelector('.botpanel:not([hidden]) > section')).opacity < 1")
+        del state["fail"]
+        pg.wait_for_function("!document.documentElement.classList.contains('stale')", timeout=15000)
+        self.assertFalse(notice.is_visible())
 
     def test_live_swap_keeps_the_folds_the_reader_set_and_the_focused_card(self):
         link = [{"kind": "pr", "ref": "acme/web#7", "url": "https://example.test/acme/web/pull/7"}]
