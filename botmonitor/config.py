@@ -26,12 +26,26 @@ DEFAULTS = {
         "stale_planned_hours": 48,
         "long_wait_hours": 72,
         "failed_run_window_hours": 24,
+        # Owner answered, then no bot progress for this long -> "needs you".
+        "decided_idle_hours": 48,
+        # A waits on bot B this long and B has no matching item -> mutual wait.
+        "mutual_wait_hours": 24,
     },
+    # Other names a bot goes by in wait notes, e.g. {"Juno Writer": ["Juno"]}.
+    "bot_aliases": {},
+    # People (reviewers and so on) whose names in a wait note mean "waiting on a human".
+    "humans": [],
+    # Where `bot item show` results are cached between runs (keyed by item and
+    # last event id). Relative paths are relative to monitor.py. null disables.
+    "event_cache": "out/.event-cache.json",
     # Dispatch link states that count as a live worker.
     "live_dispatch_states": ["working", "ready", "running"],
-    # Automation run statuses. Anything not listed in either set is a failure.
-    "ok_run_statuses": ["completed", "dispatched", "running", "queued", "pending"],
+    # Automation run statuses. An unknown status counts as in flight unless
+    # it contains fail, error, timeout, abort or crash.
+    "ok_run_statuses": ["completed", "dispatched"],
+    "in_flight_run_statuses": ["dispatching", "running", "queued", "pending", "starting", "in_progress"],
     "skipped_run_statuses": ["skipped_precheck", "skipped"],
+    "failed_run_statuses": ["dispatch_failed", "failed", "error"],
 }
 
 

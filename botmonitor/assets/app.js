@@ -54,11 +54,32 @@
   });
   setRange(hash.indexOf("7d") >= 0 ? "7d" : store("obm.range") === "7d" ? "7d" : "24h");
 
+  // "Nothing to do" checks are hidden until asked for.
+  var skip = document.getElementById("show-skipped");
+  if (skip) {
+    skip.checked = store("obm.skipped") === "1";
+    panel.classList.toggle("show-skipped", skip.checked);
+    skip.addEventListener("change", function () {
+      panel.classList.toggle("show-skipped", skip.checked);
+      store("obm.skipped", skip.checked ? "1" : "0");
+    });
+  }
+
+  // Headline links jump to the report section.
+  Array.prototype.forEach.call(document.querySelectorAll("[data-goto]"), function (a) {
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      show(a.dataset.goto, true);
+      var target = document.querySelector(a.getAttribute("href"));
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
   // Timeline tooltip: hover, keyboard focus or tap on a mark.
   var tip = document.getElementById("tip");
   var pinned = null;
   function place(el) {
-    tip.textContent = el.getAttribute("aria-label");
+    tip.textContent = el.getAttribute("data-tip") || el.getAttribute("aria-label");
     tip.hidden = false;
     var r = el.getBoundingClientRect();
     var w = tip.offsetWidth, h = tip.offsetHeight;
@@ -69,7 +90,7 @@
     tip.style.top = y + "px";
   }
   function hideTip() { if (tip) { tip.hidden = true; pinned = null; } }
-  function mark(target) { return target && target.closest ? target.closest(".tl .bar, .tl .run, .tl .ev") : null; }
+  function mark(target) { return target && target.closest ? target.closest(".tl .bar, .tl .run, .tl .ev, [data-tip]") : null; }
   document.addEventListener("pointerover", function (ev) {
     var m = mark(ev.target);
     if (m && ev.pointerType === "mouse") place(m);

@@ -64,7 +64,7 @@ def main(argv=None):
         fh.write(page)
     os.replace(tmp, args.out)
     tot = model["totals"]
-    print(f"{args.out}: {tot['bots']} bots, {tot['signals']} signals, {tot['needs_you']} waiting on you")
+    print(f"{args.out}: {tot['bots']} bots, {tot['act']} for you, {tot['warn']} stuck, {tot['info']} fyi")
     return 0
 
 

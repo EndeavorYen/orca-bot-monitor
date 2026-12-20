@@ -9,7 +9,9 @@ whether the data is real:
       "bots": [{"id", "name", "paused"}],
       "items": {<bot id>: [<item as printed by `bot item list --json`>]},
       "automations": [<automation as printed by `automations list --json`>],
-      "runs": [<run as printed by `automations runs --json`>]
+      "runs": [<run as printed by `automations runs --json`>],
+      "events": {<item uid>: [<compact event>]},   # open Planned / In progress only
+      "ref_events": {<event id>: <compact event>}  # owner events other items point at
     }
 """
 import json
@@ -18,7 +20,10 @@ import subprocess
 import sys
 import time
 
+from . import rules
 from .config import orca_command
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 HOUR_MS = 3600 * 1000
 DAY_MS = 24 * HOUR_MS
@@ -61,8 +66,8 @@ def _items_for(run, bot_name, now):
     # Open items: always every page, because an old open item may sit far
     # down a "newest change first" list.
     items = {i["uid"]: i for i in _paged(run, ["bot", "item", "list", "--bot", bot_name], "items")}
-    # Closed items: only the recent ones are needed (7-day completion count).
-    horizon = now - 8 * DAY_MS
+    # Closed items: only the recent ones are needed (14-day trend).
+    horizon = now - 15 * DAY_MS
     recent = _paged(
         run, ["bot", "item", "list", "--bot", bot_name, "--all"], "items",
         stop=lambda rows: min((r.get("lastActivityAt") or 0) for r in rows) < horizon,
@@ -96,6 +101,8 @@ def collect(cfg, now=None, log=None):
     for bot in bots:
         items[bot["id"]] = _items_for(run, bot["name"], now)
 
+    events, ref_events = _events(run, cfg, items, log)
+
     automations = run("automations", "list").get("automations") or []
     horizon = now - 7 * DAY_MS
     runs = _paged(
@@ -111,7 +118,83 @@ def collect(cfg, now=None, log=None):
         "items": items,
         "automations": automations,
         "runs": runs,
+        "events": events,
+        "ref_events": ref_events,
     }
+
+
+def _cache_path(cfg):
+    path = cfg.get("event_cache")
+    if not path:
+        return None
+    return path if os.path.isabs(path) else os.path.join(ROOT, path)
+
+
+def _load_cache(path):
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(path, cache):
+    if not path:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cache, fh, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _events(run, cfg, items, log):
+    """Events for open Planned / In progress items (rule "you decided, the bot
+    has not moved", and "the owner paused it"). Each `bot item show` result
+    is cached under (item, last event id), so only changed items are asked
+    again. Items the descriptions point at ("item 963 e17171") are fetched
+    once to check whether that event came from the owner."""
+    path = _cache_path(cfg)
+    cache = _load_cache(path)
+    fresh = {}
+
+    def show(key, number, last_event):
+        hit = cache.get(key)
+        if hit and last_event and hit.get("last") == last_event:
+            fresh[key] = hit
+            return hit["events"]
+        try:
+            data = run("bot", "item", "show", str(number))
+        except OrcaError:
+            log("warning: could not read one item's events; skipped")
+            return []
+        evs = [rules.compact_event(e) for e in (data.get("events") or [])]
+        last = (data.get("item") or {}).get("lastEventId") or last_event
+        fresh[key] = {"last": last, "events": evs}
+        return evs
+
+    events, wanted_refs = {}, {}
+    for bot_items in items.values():
+        for item in bot_items:
+            if item.get("status") not in ("planned", "in_progress"):
+                continue
+            evs = show(item["uid"], item.get("number"), item.get("lastEventId"))
+            events[item["uid"]] = evs
+            texts = [item.get("title") or "", item.get("description") or ""] + [e["text"] for e in evs if e["kind"] == "made"]
+            for text in texts:
+                for m in rules.REF_EVENT_RE.finditer(text):
+                    wanted_refs[m.group(2)] = int(m.group(1))
+    ref_events = {}
+    for event_id, number in wanted_refs.items():
+        key = f"#{number}"
+        evs = show(key, number, (cache.get(key) or {}).get("last"))
+        for e in evs:
+            if e["id"] == event_id:
+                ref_events[event_id] = e
+    _save_cache(path, fresh)
+    return events, ref_events
 
 
 def load_demo(path=DEMO_PATH):

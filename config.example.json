@@ -12,6 +12,11 @@
     "stalled_worker_hours": 6,
     "stale_planned_hours": 48,
     "long_wait_hours": 72,
-    "failed_run_window_hours": 24
-  }
+    "failed_run_window_hours": 24,
+    "decided_idle_hours": 48,
+    "mutual_wait_hours": 24
+  },
+  "bot_aliases": {"Lyra": ["LY"]},
+  "humans": [],
+  "event_cache": "out/.event-cache.json"
 }

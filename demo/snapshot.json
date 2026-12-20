@@ -313,6 +313,48 @@
       "settledAt": 1772780287723
      }
     ]
+   },
+   {
+    "uid": "atlas-item-156",
+    "number": 156,
+    "title": "Add audit export",
+    "status": "waiting",
+    "createdAt": 1773043200000,
+    "lastActivityAt": 1773079200000,
+    "updatedAt": 1773079200000,
+    "closedAt": null,
+    "wait": {
+     "text": "Sent for review to @dana; waiting for approval.",
+     "at": 1773079200000
+    },
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "atlas-item-160",
+    "number": 160,
+    "title": "Tidy log format",
+    "status": "done",
+    "createdAt": 1772388000000,
+    "lastActivityAt": 1772460000000,
+    "updatedAt": 1772460000000,
+    "closedAt": 1772460000000,
+    "wait": null,
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "atlas-item-161",
+    "number": 161,
+    "title": "Cache build artifacts",
+    "status": "done",
+    "createdAt": 1772348400000,
+    "lastActivityAt": 1772420400000,
+    "updatedAt": 1772420400000,
+    "closedAt": 1772420400000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-juno": [
@@ -433,6 +475,35 @@
       "settledAt": 1772991664835
      }
     ]
+   },
+   {
+    "uid": "juno-item-155",
+    "number": 155,
+    "title": "Ship coupon banner",
+    "status": "waiting",
+    "createdAt": 1772971200000,
+    "lastActivityAt": 1773043200000,
+    "updatedAt": 1773043200000,
+    "closedAt": null,
+    "wait": {
+     "text": "Waiting for Atlas to finish task 101 first.",
+     "at": 1773043200000
+    },
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "juno-item-162",
+    "number": 162,
+    "title": "Fix date picker bug",
+    "status": "done",
+    "createdAt": 1772308800000,
+    "lastActivityAt": 1772380800000,
+    "updatedAt": 1772380800000,
+    "closedAt": 1772380800000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-orion": [
@@ -577,6 +648,32 @@
       "settledAt": 1772923114726
      }
     ]
+   },
+   {
+    "uid": "orion-item-163",
+    "number": 163,
+    "title": "Archive old exports",
+    "status": "done",
+    "createdAt": 1772269200000,
+    "lastActivityAt": 1772341200000,
+    "updatedAt": 1772341200000,
+    "closedAt": 1772341200000,
+    "wait": null,
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "orion-item-164",
+    "number": 164,
+    "title": "Retry failed uploads",
+    "status": "done",
+    "createdAt": 1772229600000,
+    "lastActivityAt": 1772301600000,
+    "updatedAt": 1772301600000,
+    "closedAt": 1772301600000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-vega": [
@@ -762,6 +859,19 @@
       "settledAt": 1772794351931
      }
     ]
+   },
+   {
+    "uid": "vega-item-165",
+    "number": 165,
+    "title": "Clean audit fixtures",
+    "status": "done",
+    "createdAt": 1772190000000,
+    "lastActivityAt": 1772262000000,
+    "updatedAt": 1772262000000,
+    "closedAt": 1772262000000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-lyra": [
@@ -859,6 +969,35 @@
       "settledAt": 1772999509473
      }
     ]
+   },
+   {
+    "uid": "lyra-item-154",
+    "number": 154,
+    "title": "Publish release notes",
+    "status": "waiting",
+    "createdAt": 1772935200000,
+    "lastActivityAt": 1773007200000,
+    "updatedAt": 1773007200000,
+    "closedAt": null,
+    "wait": {
+     "text": "Handed docs-site !42 to Nova for the final edit; waiting for Nova.",
+     "at": 1773007200000
+    },
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "lyra-item-166",
+    "number": 166,
+    "title": "Update store screenshots",
+    "status": "done",
+    "createdAt": 1772150400000,
+    "lastActivityAt": 1772222400000,
+    "updatedAt": 1772222400000,
+    "closedAt": 1772222400000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-nova": [
@@ -987,6 +1126,32 @@
       "settledAt": 1773105879971
      }
     ]
+   },
+   {
+    "uid": "nova-item-167",
+    "number": 167,
+    "title": "Prune stale branches",
+    "status": "done",
+    "createdAt": 1772110800000,
+    "lastActivityAt": 1772182800000,
+    "updatedAt": 1772182800000,
+    "closedAt": 1772182800000,
+    "wait": null,
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "nova-item-168",
+    "number": 168,
+    "title": "Refresh sample data",
+    "status": "done",
+    "createdAt": 1772071200000,
+    "lastActivityAt": 1772143200000,
+    "updatedAt": 1772143200000,
+    "closedAt": 1772143200000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-rigel": [
@@ -1057,6 +1222,33 @@
       "settledAt": 1773083833726
      }
     ]
+   },
+   {
+    "uid": "rigel-item-153",
+    "number": 153,
+    "title": "Switch image CDN",
+    "status": "planned",
+    "createdAt": 1772539200000,
+    "lastActivityAt": 1772632800000,
+    "updatedAt": 1772632800000,
+    "closedAt": null,
+    "wait": null,
+    "question": null,
+    "links": [],
+    "description": "Owner picked option B in the question below."
+   },
+   {
+    "uid": "rigel-item-169",
+    "number": 169,
+    "title": "Draft queue comparison",
+    "status": "done",
+    "createdAt": 1772031600000,
+    "lastActivityAt": 1772103600000,
+    "updatedAt": 1772103600000,
+    "closedAt": 1772103600000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ],
   "bot-mira": [
@@ -1101,6 +1293,69 @@
       "settledAt": 1772760207189
      }
     ]
+   },
+   {
+    "uid": "mira-item-157",
+    "number": 157,
+    "title": "Try new chart library",
+    "status": "planned",
+    "createdAt": 1772287200000,
+    "lastActivityAt": 1772805600000,
+    "updatedAt": 1772805600000,
+    "closedAt": null,
+    "wait": null,
+    "question": null,
+    "links": [],
+    "description": "Spike for chart rendering speed."
+   },
+   {
+    "uid": "mira-item-158",
+    "number": 158,
+    "title": "Disk usage alert",
+    "status": "waiting",
+    "createdAt": 1771711200000,
+    "lastActivityAt": 1772719200000,
+    "updatedAt": 1772719200000,
+    "closedAt": null,
+    "wait": {
+     "text": "Alert check every 30 minutes; wakes me only above 85%.",
+     "at": 1772719200000
+    },
+    "question": null,
+    "links": [
+     {
+      "kind": "automation",
+      "ref": "auto-8",
+      "name": "Docs link checker",
+      "active": true
+     }
+    ]
+   },
+   {
+    "uid": "mira-item-170",
+    "number": 170,
+    "title": "Fix broken docs links",
+    "status": "done",
+    "createdAt": 1771992000000,
+    "lastActivityAt": 1772064000000,
+    "updatedAt": 1772064000000,
+    "closedAt": 1772064000000,
+    "wait": null,
+    "question": null,
+    "links": []
+   },
+   {
+    "uid": "mira-item-171",
+    "number": 171,
+    "title": "Add link checker report",
+    "status": "done",
+    "createdAt": 1771952400000,
+    "lastActivityAt": 1772024400000,
+    "updatedAt": 1772024400000,
+    "closedAt": 1772024400000,
+    "wait": null,
+    "question": null,
+    "links": []
    }
   ]
  },
@@ -7002,6 +7257,93 @@
    "startedAt": 1773132560000,
    "status": "completed",
    "error": null
+  },
+  {
+   "id": "run-dispatching",
+   "automationId": "auto-3",
+   "scheduledFor": 1773150600000,
+   "startedAt": 1773150660000,
+   "status": "dispatching",
+   "error": null
   }
- ]
+ ],
+ "events": {
+  "rigel-item-153": [
+   {
+    "id": "e9001",
+    "kind": "made",
+    "at": 1772539200000,
+    "actor": "bot",
+    "why": "",
+    "to": null,
+    "from": null,
+    "cause": null,
+    "answers": null,
+    "text": "Pick a CDN for product images."
+   },
+   {
+    "id": "e9002",
+    "kind": "status",
+    "at": 1772575200000,
+    "actor": "bot",
+    "why": "",
+    "to": "needs_you",
+    "from": "planned",
+    "cause": null,
+    "answers": null,
+    "text": ""
+   },
+   {
+    "id": "e9003",
+    "kind": "commented",
+    "at": 1772632800000,
+    "actor": "owner",
+    "why": "",
+    "to": null,
+    "from": null,
+    "cause": null,
+    "answers": "e9002",
+    "text": "Option B, go ahead."
+   },
+   {
+    "id": "e9004",
+    "kind": "status",
+    "at": 1772632800000,
+    "actor": "owner",
+    "why": "",
+    "to": "planned",
+    "from": "needs_you",
+    "cause": "answer",
+    "answers": null,
+    "text": ""
+   }
+  ],
+  "mira-item-157": [
+   {
+    "id": "e9101",
+    "kind": "made",
+    "at": 1772287200000,
+    "actor": "bot",
+    "why": "",
+    "to": null,
+    "from": null,
+    "cause": null,
+    "answers": null,
+    "text": "Spike for chart rendering speed."
+   },
+   {
+    "id": "e9102",
+    "kind": "commented",
+    "at": 1772805600000,
+    "actor": "bot",
+    "why": "",
+    "to": null,
+    "from": null,
+    "cause": null,
+    "answers": null,
+    "text": "Owner decided to pause this until the spring planning."
+   }
+  ]
+ },
+ "ref_events": {}
 }

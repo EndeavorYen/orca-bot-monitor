@@ -24,7 +24,7 @@ class TextCollector(html.parser.HTMLParser):
         if tag in ("style", "script"):
             self._skip += 1
         for k, v in attrs:
-            if k in ("aria-label", "title") and v:
+            if k in ("aria-label", "title", "data-tip") and v:
                 self.chunks.append(v)
 
     def handle_endtag(self, tag):
@@ -67,6 +67,17 @@ class DemoOutputTests(unittest.TestCase):
             with open(out, encoding="utf-8") as fh:
                 return fh.read()
 
+    def waiting_fixture(self):
+        snap = load_demo()
+        for bot_items in snap["items"].values():
+            for i in bot_items:
+                if i["status"] in ("planned", "in_progress", "needs_you"):
+                    i["status"] = "done"
+        path = os.path.join(tempfile.mkdtemp(), "fixture.json")
+        with open(path, "w") as fh:
+            json.dump(snap, fh)
+        return path
+
     def test_demo_ignores_local_config_and_orca(self):
         page = self.render()
         self.assertNotIn("Sentinel", page)
@@ -78,7 +89,7 @@ class DemoOutputTests(unittest.TestCase):
         for table in STRINGS.values():
             for s in table.values():
                 allowed |= words(s)
-        allowed |= {"worker", "item", "schedule", "UTC"}
+        allowed |= {"task", "schedule", "UTC"}
         for extra in ([], ["--redact"], ["--lang", "zh-TW"]):
             collector = TextCollector()
             collector.feed(self.render(*extra))
@@ -86,6 +97,44 @@ class DemoOutputTests(unittest.TestCase):
             unknown = sorted(words(text) - allowed)
             self.assertEqual(unknown, [], f"words not from the fixture or UI strings ({extra})")
             self.assertEqual(scan_text(text), [], f"private-looking data in demo page ({extra})")
+
+    def test_report_sections_in_order(self):
+        page = self.render("--lang", "zh-TW")
+        order = ["sec-act", "sec-warn", "sec-blockers", "sec-trend", "sec-overview", "sec-info", "sec-how"]
+        pos = [page.index(f'id="{k}"') for k in order]
+        self.assertEqual(pos, sorted(pos))
+        self.assertLess(page.index('class="headline"'), pos[0])
+
+    def test_plain_words_in_chinese_page(self):
+        collector = TextCollector()
+        collector.feed(self.render("--lang", "zh-TW"))
+        text = "\n".join(collector.chunks)
+        for word in ("worker", "dispatch", "precheck", "item", "空轉", "動靜", "放著沒動", "等太久", "排程失敗"):
+            self.assertNotIn(word, text, word)
+        for phrase in ("要你處理：", "真的卡住：", "個 bot 在做事", "正在做事的分身", "沒事跳過", "等待超過 3 天"):
+            self.assertIn(phrase, text, phrase)
+
+    def test_headline_lists_what_needs_you(self):
+        page = self.render()
+        head = page[page.index('class="headline"'):page.index('role="tablist"')]
+        for ref in ("task 127", "task 153"):
+            self.assertIn(ref, head)
+        self.assertIn("Lyra is waiting on Nova", head)
+
+    def test_office_shows_each_bot_once(self):
+        page = self.render()
+        office = page[page.index('id="panel-office"'):page.index('id="panel-timeline"')]
+        for name in ("Nova", "Atlas", "Lyra"):
+            seen = office.count(f'class="plate"><b>{name}</b>') + office.count(f"<figcaption>{name}</figcaption>")
+            self.assertEqual(seen, 1, name)
+        self.assertEqual(office.count("desk pose-hand_raised lv-act"), 3)
+        self.assertNotIn("pose-coffee", office)
+        self.assertIn("pose-waiting", self.render("--fixture", self.waiting_fixture()))
+
+    def test_timeline_hides_skipped_checks_by_default(self):
+        page = self.render()
+        self.assertIn('id="show-skipped"', page)
+        self.assertNotIn('id="show-skipped" checked', page)
 
     def test_page_is_self_contained(self):
         page = self.render()

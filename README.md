@@ -10,35 +10,57 @@ The page has three views. A tab bar at the top switches between them, and the pa
 
 *Screenshots use the made-up demo data in `demo/` (`python3 monitor.py --demo`).*
 
-- **Report**: a summary table per bot (in progress, waiting, needs you, planned, live workers, done in 24h / 7d, automation runs in 24h, last activity), then the list of signals, then what is waiting on you. A `How each signal is computed` section at the bottom explains every rule.
-- **Office**: a pixel-art office with one desk per bot, drawn with inline SVG and CSS only. Each pose shows the bot's state:
+Every page starts with a **three-line headline** that answers "what do I need to do today":
+
+1. **For you: N**, with the list right there (questions waiting for your answer, decisions you made that the bot has not acted on, and bots waiting on another bot that never picked the work up).
+2. **Really stuck: N** (bots that look stuck, but nothing is waiting on you).
+3. **N bots working, N waiting, N with no work.**
+
+- **Report**, in this order: the headline, *For you*, *Really stuck* (with a plain `A → B` list of bots waiting on each other), *Who is it waiting on* (one stacked bar plus expandable lists, and how long things have waited: under 1 day, 1–3 days, over 3 days, with the 5 longest), *Trend* (new and done tasks per day for 14 days, open tasks now, done this week vs last week per bot and for the team), *Each bot* (the state column says things like "waiting review 12", not just "OK"), *FYI only*, and the full explanation. Every colored label explains itself on hover, focus or tap.
+- **Office**: a pixel-art office with one desk per bot, drawn with inline SVG and CSS only. Each desk says what the bot is on ("Working on: …"; with `--redact` a stand-in such as `task #3`). A light above the head is green, yellow or red. Only a bot with something **for you** raises its hand and gets a red frame. A bot with no open tasks sits in the lounge only, and its desk stays empty. Tap a desk to see what it finished today.
 
   | Pose | State |
   | --- | --- |
-  | typing, screen lit | a worker is running |
-  | asleep on the desk (Zzz) | idle spin |
-  | sweating, spinner on screen | a worker looks stuck |
-  | hand up, "!" overhead | an item needs your decision |
-  | coffee | only Waiting items |
-  | sitting at the desk | open work, nothing running and no signal yet |
-  | in the lounge | no open items |
+  | typing, screen lit | a helper (agent session) is working |
+  | phone in hand, "…" bubble | only Waiting tasks: waiting for a reply |
+  | sitting at the desk | work planned, nothing running |
+  | asleep on the desk (Zzz) | marked in progress, nobody on it |
+  | sweating, spinner on screen | a helper may be stuck |
+  | hand up, red frame | something needs you |
+  | in the lounge | no open tasks |
 
-  Tags above a desk name its signals. Hover a desk, or tap it on a phone, to see its numbers. Under `prefers-reduced-motion` the animations stop and the poses stay.
-- **Timeline**: the last 24 hours, or the last 7 days, with one lane per bot. Each lane shows worker runs (from dispatch start and settle times), automation runs (ran, skipped and failed each have their own shape and color) and item events (created, last activity, closed). A red line marks "now". Hover or tap a mark to see its details.
+  Under `prefers-reduced-motion` the animations stop and the poses stay.
+- **Timeline**: the last 24 hours or 7 days, one lane per bot, with helper runs, scheduled checks and task events. Checks that had nothing to do are hidden by default (a checkbox shows them). The legend names each shape in words. A red line marks "now".
 
 Light and dark themes follow `prefers-color-scheme`, and the page also works at phone width. Every status color comes with an icon or a text label, so color is never the only cue.
 
-## Signals
+## Signals: three levels
 
-| Signal | Rule (default threshold) |
-| --- | --- |
-| Idle spin | In progress, no live worker (dispatch state `working`, `ready` or `running`), quiet for more than 2 h |
-| Worker stalled | has a live worker, but the item has been quiet for more than 6 h |
-| Sitting idle | Planned and untouched for more than 48 h |
-| Long wait | Waiting and untouched for more than 72 h |
-| Run failed | an automation run in the last 24 h ended in a failure status |
+| Level | Signal | Rule (default threshold) |
+| --- | --- | --- |
+| **Act** (red) | Question for you | the task is in Needs you |
+| | You decided, bot has not moved | you answered (or the task was made from your decision), then no bot progress for 48 h; Planned or In progress, no helper working |
+| | Waiting on each other | A is Waiting, its note names bot B, nothing is scheduled to wake A, B has no matching open task, for over 24 h |
+| **Watch** (yellow) | Helper may be stuck | a live helper, but no update for 6 h |
+| | Scheduled task error | a scheduled run ended in an error in the last 24 h |
+| | Marked in progress, nobody on it | In progress, no live helper, no update for 2 h |
+| | Planned, not started | Planned, no update for 48 h |
+| | Waiting over 3 days | Waiting, no update for 72 h, and no enabled schedule linked |
+| **FYI** (grey) | Scheduled task still running | run status `dispatching`, `running`, `queued` and so on; never an error |
+| | Watched on purpose | would be "waiting over 3 days", but an enabled schedule is linked or the note says monitoring |
+| | Paused by you | would be "planned, not started", but you paused or postponed it |
 
-**Needs you** is listed apart from the signals. Such an item is blocked on the owner, so it does not count against the bot. A bot with no open items is shown as **Idle**, which is not a signal either. Every threshold can be changed in the config.
+### How the rules decide
+
+Each rule uses a structured field first and falls back to text matching (Chinese and English) only when no field answers the question.
+
+- **You decided**: (1) an event on the task whose actor is the owner (an answer, or the status change with cause `answer` that ends Needs you); (2) a pointer in the task text to an owner event on another task (`item 12 e345`), checked by reading that task; (3) text fallback: the description names the owner plus a decision word (decided, approved, 拍板, 同意…), and the creation time is used. Progress means any bot event after that; owner input and Orca reminders do not count. Events come from `orca bot item show <n> --json`, only for open Planned and In progress tasks, cached in `out/.event-cache.json` by last event id.
+- **Paused by you**: `snoozedUntil` in the future, or the owner moved the task back to Planned (not by answering a question); else the latest note with text names the owner plus a pause word (pause, postpone, defer, on hold, 暫停, 延後, 擱置, 先不…).
+- **Watched on purpose**: an enabled `automation` link on the task; else the wait note says monitoring, alert, every N minutes, daily, 監控, 告警, 每 30 分…
+- **Waiting on each other**: B counts as having picked it up when one of B's open tasks shares a task number with A in either direction (`item 12`, `task 12`, `工作 12`) or the same MR/issue code (`!12`, `#34`, with the repo name when given) in its title, wait note or description.
+- **Who it waits on**: Needs you → you. Waiting → a person named right after a wait word (`等 ALEX`, `waiting for @alex`) or listed in `humans` → people; else another bot named in the note → that bot; else review or approval words → people; else outside, schedule or paused. In progress with a helper → bot working; otherwise nobody on it.
+
+Plain words throughout: a running agent session is a *helper* (分身), an Orca item is a *task* (工作). Notes shown on the page have links, ids and hashes removed.
 
 ## Install
 
@@ -57,7 +79,7 @@ python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
 ```
 
 - `--refresh N` makes the page reload itself every N seconds. `0` turns this off. The default comes from the config (300).
-- `--redact` replaces item titles with `item #1`, `item #2` and so on, replaces schedule names with `schedule #1` and so on, and drops wait notes, owner questions, run errors and worker titles. Bot names, numbers and timings stay. Use it when you want to share a screenshot.
+- `--redact` replaces task titles with `task #1`, `task #2` (`工作 #1` in Chinese) and so on, replaces schedule names with `schedule #1` and so on, and drops wait notes, owner questions, run errors and helper titles. Bot names, numbers and timings stay. Use it when you want to share a screenshot.
 - `--demo` renders `demo/snapshot.json`. Demo mode never calls Orca and never reads `config.local.json`.
 
 ## Configuration
@@ -73,7 +95,11 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 | `timezone` | `null` | IANA zone for times; `null` uses the machine's zone |
 | `orca_command` | `null` | path to the Orca CLI |
 | `refresh_seconds` | `300` | auto-reload interval |
-| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours` |
+| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours`, `decided_idle_hours` (48), `mutual_wait_hours` (24) |
+| `bot_aliases` | `{}` | other names a bot goes by in notes, e.g. `{"Juno": ["JN"]}` |
+| `humans` | `[]` | people's names; a wait note naming one counts as waiting on a person |
+| `event_cache` | `"out/.event-cache.json"` | cache for task events; `null` turns it off |
+| `ok_run_statuses`, `in_flight_run_statuses`, `skipped_run_statuses`, `failed_run_statuses` | see `botmonitor/config.py` | how run statuses are read; an unknown status counts as still running unless it contains fail, error, timeout, abort or crash |
 
 ## Run it every 10 minutes with an Orca automation
 
@@ -105,19 +131,24 @@ python3 scripts/privacy_check.py --commits
 ## Development
 
 - `botmonitor/source.py`: read-only collection through the Orca CLI, and the demo loader
-- `botmonitor/analyze.py`: counts, signals, office poses, timeline marks and redaction
+- `botmonitor/analyze.py`: signal levels, who each task waits on, trends, office poses, timeline marks and redaction
+- `botmonitor/rules.py`: the structured-first rules (owner decisions, pauses, watched waits, references) and their text fallbacks
 - `botmonitor/render.py`, `office.py`, `assets/`: the HTML, the pixel sprites, the CSS and JS
 - `scripts/screenshots.py`: screenshots of each view with headless Chrome or Chromium (`--mobile`, `--dark`)
-- `tests/`: unittest suites for signals, redaction, demo output and the privacy check
+- `tests/`: unittest suites for every signal rule, redaction, demo output and the privacy check
 
 ## 繁體中文說明
 
-這是 Orca bot 團隊的本機工作進度監控頁。它透過 Orca CLI 只讀 items 與排程執行紀錄，產生一個自給自足的 HTML 檔。頁面不載入外部資源，離線也能開，只需要 Python 3 標準函式庫。
+這是 Orca bot 團隊的本機工作進度監控頁。它透過 Orca CLI 只讀各 bot 的工作與定時檢查紀錄，產生一個自給自足的 HTML 檔。頁面不載入外部資源，離線也能開，只需要 Python 3 標準函式庫。
 
-- **三個視圖**：報表（總覽表、訊號清單、等你決定的事）、擬人辦公室（像素風，每個 bot 一張桌子，動作反映狀態）、時間軸（近 24 小時或 7 天，每個 bot 一條泳道，上面有排程執行、item 事件與 worker 區段）。
-- **訊號**：空轉、worker 疑似卡住、放著沒動、等太久、排程失敗，門檻都可以在設定檔調整。「等你決定」單獨列出，不算 bot 偷懶；沒有任何 open item 的 bot 標「閒置」，也不算訊號。
-- **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。把 `"language"` 設成 `"zh-TW"` 就會顯示中文介面。沒有指定 `bots` 時，會自動用 `orca bot list` 抓清單。
-- **排程**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，所以不會叫醒 agent，也不花 token。
+- **頁首三句話**：「要你處理：N 件」並直接列出；「真的卡住：N 件」；「N 個 bot 在做事、N 個在等、N 個沒工作」。
+- **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
+- **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉與頁面最下方的說明；每個標籤滑過或點一下也會顯示提示。
+- **報表順序**：頁首摘要 → 要你處理 → 真的卡住（含互等清單 A → B）→ 卡在誰身上（分段橫條＋可展開清單、等待時長三格與最久 5 件）→ 趨勢（14 天新增／完成、目前未完成、本週 vs 上週）→ 各 bot 總覽 → 僅供參考 → 說明。
+- **辦公室**：每桌一句「正在做：某工作」；只有 Waiting 的 bot 是「等回覆」姿勢；頭上綠黃紅燈；只有要你處理才舉手加紅框；沒工作的 bot 只在休息區；點桌子看今天完成什麼。
+- **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
+- **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 顯示中文介面；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
+- **排程**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，不會叫醒 agent，也不花 token。
 - **隱私**：真實資料只會留在本機，`config.local.json`、`out/`、`.privacy-denylist` 都不進 git。分享截圖前請用 `--redact` 遮蔽標題與備註。push 前請先跑 `python3 scripts/privacy_check.py --commits`。
 
 ## License

@@ -1,7 +1,7 @@
 """Pixel-art office sprites as inline SVG.
 
 One cubicle per bot on a 64 x 56 pixel grid (viewBox starts at y = -8 so
-there is room above the head for "!" and "Zz"). Colors come from CSS classes
+there is room above the head for the status light, "Zz" and speech bubbles). Colors come from CSS classes
 so light and dark themes can restyle them; the shirt color is per bot.
 Animations are CSS classes and are switched off under
 prefers-reduced-motion, leaving the static pose.
@@ -98,10 +98,17 @@ def _arm(x, y, w, h, shirt, cls=""):
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{shirt}"{c}/>'
 
 
-def cubicle_svg(pose, shirt):
+def _light(level):
+    """Status light above the head: green on track, yellow watch, red act."""
+    cls = f"px-light px-light-{level}" + (" a-glow" if level == "act" else "")
+    return (f'<g class="{cls}">' + _r(42, 0, 4, 5, "") + _r(41, 1, 6, 3, "") + "</g>"
+            + _r(43, 1, 1, 1, "px-light-hi"))
+
+
+def cubicle_svg(pose, shirt, level="ok"):
     """Return the inline SVG for one desk in the given pose."""
     screen = {"typing": "code", "thinking": "static", "stuck": "spinner", "hand_raised": "alert",
-              "coffee": "dim", "sleeping": "off", "away": "off"}[pose]
+              "waiting": "dim", "sleeping": "off", "away": "off"}[pose]
     p = [_chair(pose == "away"), _monitor(screen)]
     if pose == "typing":
         p += [_body(shirt), _head(39, 10, "down"),
@@ -121,18 +128,18 @@ def cubicle_svg(pose, shirt):
         p.append('<g class="a-drip">' + _r(50, 7, 2, 3, "px-sweat") + _r(50, 6, 1, 1, "px-sweat") + "</g>")
         p.append('<g class="a-drip a-drip2">' + _r(36, 9, 2, 2, "px-sweat") + "</g>")
     elif pose == "hand_raised":
-        p += [_body(shirt), _head(39, 10, "happy"),
+        p += [_body(shirt), _head(39, 10, "open"),
               _arm(35, 19, 3, 9, shirt), _arm(50, 4, 3, 15, shirt, "a-wave")]
         p.append(_r(50, 1, 3, 3, "px-skin a-wave"))
         p.append(_desk())
         p.append(_r(37, 28, 3, 2, "px-skin"))
-        p.append('<g class="a-bounce">' + _r(42, -7, 3, 5, "px-alert") + _r(42, -1, 3, 2, "px-alert") + "</g>")
-    elif pose == "coffee":
-        p += [_body(shirt), _head(39, 10, "happy"), _arm(35, 19, 3, 9, shirt), _arm(49, 19, 3, 6, shirt)]
-        p += [_r(47, 19, 6, 6, "px-mug"), _r(53, 20, 1, 3, "px-mug"), _r(48, 20, 4, 1, "px-coffee"),
-              _r(46, 23, 2, 2, "px-skin")]
-        p.append('<g class="a-steam">' + _r(49, 15, 1, 2, "px-steam") + _r(50, 13, 1, 2, "px-steam")
-                 + _r(51, 16, 1, 2, "px-steam") + "</g>")
+    elif pose == "waiting":
+        # Sitting back, phone in hand, a "..." bubble: waiting for a reply.
+        p += [_body(shirt), _head(39, 10, "down"), _arm(35, 19, 3, 9, shirt), _arm(47, 18, 3, 5, shirt)]
+        p += [_r(44, 17, 4, 6, "px-phone"), _r(45, 18, 2, 4, "px-phone-screen")]
+        p.append('<g class="a-dots">' + _r(26, 1, 12, 7, "px-bubble") + _r(36, 8, 2, 2, "px-bubble")
+                 + _r(28, 4, 2, 1, "px-dot") + _r(31, 4, 2, 1, "px-dot a-dot2") + _r(34, 4, 2, 1, "px-dot a-dot3")
+                 + "</g>")
         p.append(_desk())
         p.append(_r(37, 28, 3, 2, "px-skin"))
     elif pose == "sleeping":
@@ -141,8 +148,10 @@ def cubicle_svg(pose, shirt):
         p += [_arm(34, 26, 19, 4, shirt), _head(39, 22, "closed")]
         p.append('<g class="a-zzz"><text x="50" y="12" class="px-z">z</text>'
                  '<text x="54" y="6" class="px-z px-z2">Z</text></g>')
-    else:  # away
+    else:  # away: empty chair, nobody at the desk
         p.append(_desk())
+    if pose != "away":
+        p.append(_light(level))
     return ('<svg class="sprite" viewBox="0 -8 64 56" shape-rendering="crispEdges" aria-hidden="true">'
             + "".join(p) + "</svg>")
 
