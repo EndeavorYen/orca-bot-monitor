@@ -9,7 +9,7 @@
 - **開發者打開 monitor 真正想問的只有一題**：「**現在有沒有事要我做？做哪件？**」其次才是「有沒有東西壞掉／卡住」、「今天完成了什麼」（§3）。
 - **建議**：採用 **選項 A「收件匣」** 當資訊架構骨幹，再加上選項 C 的吉祥物與口語問候作為「好玩」的那一層；Office 和 Timeline 從預設畫面移除（§5、§6）。
 - **i18n**：把語言從「產生頁面時決定」改成「頁面上一個按鈕切換」，字串表維持在一個地方，另加 pseudo-locale 測長字串版面（§7）。
-- **先修一個現有問題**：`main` 的 CI 從 PR #1 起就是紅的，原因是 privacy check 擋到 squash merge 自動加上的 `Co-authored-by` email。這個檢查本身屬於「judge」，必須用獨立、經 owner 核准的 `ci:` PR 修（§1.5、§8 PR-0）。
+- **先修一個現有問題**：`main` 的 CI 從 PR #1 起就是紅的，原因是 privacy check 擋到 squash merge 自動加上的 `Co-authored-by` email，以及每個 PR 的 run 都會掃到 GitHub 自動產生的 merge commit（訊息裡有兩個 40 位 sha）。這個檢查本身屬於「judge」，必須用獨立、經 owner 核准的 `ci:` PR 修（§1.5、§8 PR-0）。
 - **PR 拆分**：PR-0 修 CI，PR-1 i18n 地基（畫面不變），PR-2 新資訊架構，PR-3 好玩層與舊視圖下架。每個 PR 都能單獨測試（§8）。
 
 ---
@@ -64,7 +64,7 @@ privacy check FAILED: 2 finding(s) in 34 files, 4 commit messages, no local deny
 
 | # | 問題 | 證據 |
 | --- | --- | --- |
-| D1 | **`main` CI 紅燈**：squash merge 在 commit message 加了 `Co-authored-by: <GitHub noreply email>`，email 規則一律擋 | `scripts/privacy_check.py:24`；commit `fec6173`、`a6f494c` 第 3 行 |
+| D1 | **CI 紅燈，原因有兩個**：(a) squash merge 在 commit message 加了 `Co-authored-by: <GitHub noreply email>`，email 規則一律擋；(b) **每個 PR 的 `pull_request` run** 都會掃到 GitHub 自動產生的 merge commit，它的訊息是 `Merge <40 位 sha> into <40 位 sha>`，被 hex id 規則擋下。所以 PR #1 的 push run 綠、pull_request run 紅；本 PR 的 run 也是 4 筆 finding（2 筆 email、2 筆 hex id） | `scripts/privacy_check.py:24`（email）、`:31`（hex id）；commit `fec6173`、`a6f494c` 第 3 行；本 PR 的 Actions run 50642755871 |
 | D2 | 語言在產生頁面時就固定，頁面上不能切換 | `render.py:590`（`t = strings(model["language"])`）、`monitor.py:37-38` |
 | D3 | 字串外還有一處依語言寫死的分支（頓號 vs 逗號） | `render.py:216` |
 | D4 | Item 上的 PR / URL 連結完全沒讀；只看 `dispatch` 和 `automation` 兩種 link | `analyze.py:229`、`analyze.py:275`、`rules.py:203`；`orca bot item --help` 有 `link  Link workers, PRs, URLs or files to an item` |
@@ -292,15 +292,16 @@ B 的「每個 bot 一張臉」放進收合的「團隊」區塊。
 
 每個 PR 都要 CI 全綠；功能 PR 不得修改 `tests/` 裡既有的斷言、`.github/workflows/`、`scripts/privacy_check.py`（Anti-Tamper）。
 
-### PR-0　`ci:` privacy check 接受 GitHub noreply 的 co-author trailer（**需要 owner 核准，因為是改 judge**）
+### PR-0　`ci:` privacy check 不再誤擋 GitHub 自動產生的內容（**需要 owner 核准，因為是改 judge**）
 
-- **範圍**：只放行 commit message 中 `Co-authored-by:` / `Signed-off-by:` trailer 裡、網域是 `users.noreply.github.com` 的 email。檔案內容的規則完全不變。
-- **驗收**：`python scripts/privacy_check.py --commits` 在目前的 `main` exit 0；`main` 的 CI 轉綠。
+- **範圍**：(a) 只放行 commit message 中 `Co-authored-by:` / `Signed-off-by:` trailer 裡、網域是 `users.noreply.github.com` 的 email；(b) 處理 `pull_request` run 的合成 merge commit。(b) 有兩種做法，建議第一種：讓 `actions/checkout` 檢出 PR 的 head sha（`ref: ${{ github.event.pull_request.head.sha }}`），就不會掃到合成 merge commit；另一種是在掃描時跳過訊息完全符合 `Merge <40 位 hex> into <40 位 hex>` 的 commit。檔案內容的規則完全不變。
+- **驗收**：`python scripts/privacy_check.py --commits` 在目前的 `main` exit 0；`main` 的 push run 與 PR 的 pull_request run 都轉綠。
 - **Negative test**：
   - commit message 正文（非 trailer）出現 noreply email → 仍然擋。
   - trailer 裡是一般 email（非 noreply 網域）→ 仍然擋。
   - **tracked 檔案**裡出現 noreply email → 仍然擋。
-- **大小**：小（約 20 行 + 3 個測試）。
+  - 一般 commit message 裡出現 40 位 hex（不是合成 merge 的格式）→ 仍然擋。
+- **大小**：小（約 20–30 行 + 4 個測試）。
 
 ### PR-1　i18n 地基（畫面完全不變）
 
