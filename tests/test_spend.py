@@ -97,6 +97,7 @@ class Commits:
 
 def spend_of(snap, config, records, **kw):
     kw.setdefault("closed_item_days", 30)
+    kw.setdefault("runs_days", 30)
     return spend.build(snap, config, records, now=NOW, **kw)
 
 
@@ -276,7 +277,8 @@ class BucketTests(SpendCase):
         got = {n: b["total_tokens"] for n, b in p["buckets"].items()}
         self.assertEqual(got, {"delivered": 100, "spinning": 0, "canceled_by_bot": 300, "direction_changed": 400,
                                "canceled_unknown": 500, "waiting_on_you": 600, "done_without_evidence": 200,
-                               "in_progress_with_progress": 700, "in_progress_no_progress": 800, "item_unknown": 900})
+                               "in_progress_with_progress": 700, "in_progress_no_progress": 800, "progress_unknown": 0,
+                               "item_unknown": 900})
         self.assertEqual(p["unattributed"]["total_tokens"], 1000)
         self.assertEqual(p["buckets"]["canceled_by_bot"]["waste"], "candidate")
         self.assertEqual(p["buckets"]["direction_changed"]["waste"], "no")
@@ -426,7 +428,7 @@ class LabelPositiveTests(SpendCase):
         m = self.build(snap, [rec(5, "b1", "i1", 100)])
         [lab] = labels(m, "30d-redundancy", "no_work")
         self.assertEqual((lab["bot"], lab["cost"], lab["tokens"]), ("b2", 0.0, 0))
-        self.assertEqual(lab["observed_days"], {"items": 30, "runs": 7})
+        self.assertEqual(lab["observed_days"], {"items": 30, "runs": 30})
         for p in m["periods"].values():
             juno = p["bots"]["b2"]
             self.assertEqual(juno["spend"]["total_tokens"], 0)
@@ -641,6 +643,197 @@ class FalsePositiveTests(SpendCase):
         self.assertAlmostEqual(why["waiting_on_you_cost"], 0.01, places=6)
 
 
+# ---------------------------------------------------------------- "cannot tell" is never "clean" (review round 1)
+
+class CannotTellTests(SpendCase):
+    def test_a_waiting_item_has_no_events_so_its_spend_is_progress_unknown(self):
+        snap = mksnap([sitem("w1", "waiting", 60)])                   # the source reads no events for it
+        m = self.build(snap, [rec(5, "b1", "w1", 800)])
+        p = m["periods"]["7d"]
+        self.assertEqual(p["buckets"]["progress_unknown"]["total_tokens"], 800)
+        self.assertEqual(p["buckets"]["progress_unknown"]["waste"], "unknown")
+        self.assertEqual(p["buckets"]["in_progress_no_progress"]["total_tokens"], 0)
+        self.assertEqual(p["waste"]["candidate_tokens"], 0)
+        self.assertEqual((p["waste"]["unknown_tokens"], p["waste"]["unknown_cost"]), (800, 0.008))
+        self.assertIn("progress_unknown", p["waste"]["unknown_buckets"])
+
+    def test_a_failed_events_fetch_leaves_the_item_without_events(self):
+        item = sitem("i1", "in_progress", 100, links=[dlink("ctx_a1", 30, 29), dlink("ctx_a2", 20, 19), dlink("ctx_a3", 10, 9)])
+        calls = []
+
+        def run(*args):
+            calls.append(args)
+            raise source.OrcaError("could not read")
+
+        logged = []
+        events, refs = source._events(run, {"event_cache": None}, {"b1": [item]}, logged.append)
+        self.assertEqual((events, refs), ({}, {}))        # not {"i1": []}
+        self.assertEqual(len(logged), 1)
+        # Through the model: the money is not "no progress", and evidence (c) is not met by missing data.
+        snap, recs, wins = busy_scenario()
+        snap["events"] = events
+        m = self.build(snap, recs, windows=wins, commits=Commits())
+        self.assertEqual(labels(m, "7d", "busy_no_progress"), [])
+        self.assertEqual({c["reason"] for c in checked(m, "7d", "busy_no_progress")}, {"events_unavailable"})
+        self.assertEqual(m["periods"]["7d"]["buckets"]["in_progress_no_progress"]["total_tokens"], 0)
+        self.assertEqual(m["periods"]["7d"]["buckets"]["progress_unknown"]["total_tokens"], 61000)
+        self.assertEqual(m["periods"]["7d"]["waste"]["candidate_tokens"], 0)
+
+    def test_a_pr_or_url_link_with_no_time_may_be_new(self):
+        events = {"i1": [evt(100, "made")]}
+        for link in (pr_link("o/r#1", "open"), {"kind": "url", "ref": "https://example.invalid/x"}):
+            m = self.build(mksnap([sitem("i1", "in_progress", 60, links=[link])], events=events), [rec(5, "b1", "i1", 700)])
+            b = m["periods"]["7d"]["buckets"]
+            self.assertEqual((b["progress_unknown"]["total_tokens"], b["in_progress_no_progress"]["total_tokens"]), (700, 0))
+        # A link whose time is known and before the period is not new: now it is "no progress".
+        old = dlink("ctx_1", 24 * 20, 24 * 20 - 1, pr={"ref": "o/r#1", "state": "open"})
+        b = self.build(mksnap([sitem("i1", "in_progress", 600, links=[old])], events=events),
+                       [rec(5, "b1", "i1", 700)])["periods"]["7d"]["buckets"]
+        self.assertEqual((b["in_progress_no_progress"]["total_tokens"], b["progress_unknown"]["total_tokens"]), (700, 0))
+        # ...and one inside the period is progress.
+        new = dlink("ctx_1", 20, 19, pr={"ref": "o/r#1", "state": "open"})
+        b = self.build(mksnap([sitem("i1", "in_progress", 600, links=[new])], events=events),
+                       [rec(5, "b1", "i1", 700)])["periods"]["7d"]["buckets"]
+        self.assertEqual(b["in_progress_with_progress"]["total_tokens"], 700)
+
+    def test_no_work_needs_30_days_of_what_it_looks_at(self):
+        snap = mksnap([], [], created=200)
+
+        def reasons(**kw):
+            m = self.build(snap, [], **kw)
+            return labels(m, "30d-redundancy", "no_work"), sorted({c["reason"] for c in checked(m, "30d-redundancy", "no_work")}), m
+
+        # the real defaults: closed tasks 15 days, runs 7 days
+        got, why, m = reasons(closed_item_days=None, runs_days=None)
+        self.assertEqual((got, why), ([], ["delivery_history_incomplete"]))
+        self.assertEqual(m["labels_status"]["no_work"], "not_evaluated:delivery_history_incomplete")
+        self.assertEqual(reasons(closed_item_days=30, runs_days=None)[:2], ([], ["runs_history_incomplete"]))
+        self.assertEqual(reasons(read_days=7)[:2], ([], ["spend_history_incomplete"]))
+        self.assertEqual(len(reasons()[0]), 2)                              # 30 days of everything: both idle
+        # an unknown bot age does not justify it
+        no_age = self.build(mksnap([], [], created=None), [])
+        self.assertEqual(labels(no_age, "30d-redundancy", "no_work"), [])
+        self.assertEqual({c["reason"] for c in checked(no_age, "30d-redundancy", "no_work")}, {"bot_age_unverifiable"})
+
+    def test_a_bot_that_spent_only_unpriced_tokens_is_not_idle(self):
+        snap = mksnap([], [], created=200)
+        m = self.build(snap, [rec(24 * 10, "b2", None, tokens=[5000, 0, 0, 0, 0], model="not-in-table", dispatch="ctx_x")])
+        self.assertEqual([l["bot"] for l in labels(m, "30d-redundancy", "no_work")], ["b1"])
+        [lab] = labels(m, "30d-redundancy", "cost_no_delivery")        # tokens decide "has spent", not priced cost
+        self.assertEqual((lab["bot"], lab["cost"], lab["tokens"], lab["unpriced_tokens"]), ("b2", 0.0, 5000, 5000))
+
+    def test_who_closed_it_is_unknown_so_the_canceled_split_is_not_evaluated(self):
+        snap = mksnap([sitem("c1", "canceled", 60, 4), sitem("d1", "done", 60, 4)])
+        m = self.build(snap, [rec(10, "b1", "c1", 500), rec(10, "b1", "d1", 100)])
+        p = m["periods"]["7d"]
+        for name in ("canceled_by_bot", "direction_changed"):
+            self.assertEqual((p["buckets"][name]["status"], p["buckets"][name]["reason"]),
+                             ("not_evaluated", "closer_events_unavailable"), name)
+        self.assertNotIn("canceled_by_bot", p["waste"]["candidate_buckets"])
+        self.assertEqual(p["waste"]["not_evaluated"], ["spinning", "canceled_by_bot", "direction_changed"])
+        self.assertEqual(p["buckets"]["canceled_unknown"]["total_tokens"], 500)
+        self.assertEqual((p["waste"]["unknown_tokens"], p["waste"]["unknown_cost"]), (500, 0.005))
+        self.assertEqual(m["labels_status"]["canceled_split"], "not_evaluated:closer_events_unavailable")
+        self.assertEqual(m["labels_status"]["done_without_evidence"], "not_evaluated:closer_events_unavailable")
+        # with events for a closed item the split is evaluated again
+        snap["events"] = {"c1": [evt(4, to="canceled", actor="bot")]}
+        m = self.build(snap, [rec(10, "b1", "c1", 500)])
+        self.assertEqual(m["periods"]["7d"]["buckets"]["canceled_by_bot"]["status"], "evaluated")
+        self.assertEqual(m["labels_status"]["canceled_split"], "evaluated")
+
+    def test_unpriced_tokens_are_on_every_row_that_has_a_cost(self):
+        snap = mksnap([sitem("i1", "in_progress", 60)], events={"i1": []})
+        recs = [rec(5, "b1", "i1", tokens=[1000, 0, 0, 0, 0]), rec(6, "b1", "i1", tokens=[9000, 0, 0, 0, 0], model="not-in-table")]
+        p = self.build(snap, recs)["periods"]["7d"]
+        self.assertEqual(p["items"][0]["unpriced_tokens"], 9000)
+        self.assertEqual(p["bots"]["b1"]["buckets"]["in_progress_no_progress"]["unpriced_tokens"], 9000)
+        self.assertEqual(p["waste"]["candidate_tokens"], 10000)
+        self.assertEqual(p["bots"]["b1"]["spend"]["unpriced_tokens"], 9000)
+        # labels and checked entries carry it too
+        snap, recs, wins = busy_scenario()
+        recs[0] = rec(29, "b1", "i1", tokens=[0, 20000, 0, 0, 0], model="not-in-table", dispatch="ctx_a1")
+        m = self.build(snap, recs, windows=wins, commits=Commits())
+        for lab in m["periods"]["7d"]["labels"] + m["periods"]["7d"]["checked_not_flagged"] + m["redundancy"]["labels"]:
+            if "cost" in lab:
+                self.assertIn("unpriced_tokens", lab, lab)
+
+    def test_a_snooze_left_on_a_closed_item_means_nothing(self):
+        snap = mksnap([sitem("d1", "done", 60, 4, snoozedUntil=NOW + D), sitem("c1", "canceled", 60, 4, snoozedUntil=NOW + D)])
+        b = self.build(snap, [rec(10, "b1", "d1", 500), rec(10, "b1", "c1", 300)])["periods"]["7d"]["buckets"]
+        self.assertEqual(b["waiting_on_you"]["total_tokens"], 0)
+        self.assertEqual(b["done_without_evidence"]["total_tokens"], 500)
+        self.assertEqual(b["canceled_unknown"]["total_tokens"], 300)
+
+    def test_delivered_bucket_agrees_with_the_delivery_count(self):
+        # Finished 20 days ago with a PR; a message 3 days ago still lands on it.
+        snap = mksnap([sitem("d1", "done", 24 * 30, 24 * 20, links=[pr_link("o/r#1", "merged")])])
+        m = self.build(snap, [rec(24 * 3, "b1", "d1", 500)])
+        week, month = m["periods"]["7d"], m["periods"]["30d"]
+        self.assertEqual((week["delivery"]["delivered"], week["buckets"]["delivered"]["total_tokens"]), (0, 0))
+        self.assertEqual(week["buckets"]["progress_unknown"]["total_tokens"], 500)
+        self.assertEqual((month["delivery"]["delivered"], month["buckets"]["delivered"]["total_tokens"]), (1, 500))
+        for p in m["periods"].values():
+            self.assertEqual(p["buckets"]["delivered"]["total_tokens"] > 0, p["delivery"]["delivered"] > 0)
+
+    def test_labels_status_names_every_label_and_why_not(self):
+        snap, recs, wins = busy_scenario()
+        full = self.build(snap, recs, windows=wins, commits=Commits(), spin=[], handoffs=[],
+                          closed_item_days=30, runs_days=30)
+        # A bot's age is unknown here, so the two 30-day labels that need it cannot be evaluated.
+        self.assertEqual(full["labels_status"], {
+            "busy_no_progress": "evaluated", "done_without_evidence": "evaluated", "overlap": "evaluated",
+            "spinning": "evaluated", "canceled_split": "evaluated",
+            "cost_no_delivery": "not_evaluated:bot_age_unverifiable", "no_work": "not_evaluated:bot_age_unverifiable"})
+        snap["bots"][0]["createdAt"] = NOW - 90 * D
+        self.assertEqual(self.build(snap, recs, windows=wins, commits=Commits(), spin=[], handoffs=[])["labels_status"]["no_work"],
+                         "evaluated")
+        bare = self.build(snap, recs, closed_item_days=None, runs_days=None)
+        self.assertEqual(bare["labels_status"], {
+            "busy_no_progress": "not_evaluated:git_source_unavailable",
+            "done_without_evidence": "not_evaluated:git_source_unavailable",
+            "cost_no_delivery": "not_evaluated:delivery_history_incomplete",
+            "overlap": "not_evaluated:handoff_source_unavailable",
+            "no_work": "not_evaluated:delivery_history_incomplete",
+            "spinning": "not_evaluated:spin_source_unavailable", "canceled_split": "evaluated"})
+
+    def test_a_snapshot_shaped_like_the_real_source_never_reads_unknown_as_clean(self):
+        # Events only for open Planned / In progress items, links with no time, no handoff list, the real
+        # list lengths (closed tasks 15 days, runs 7 days), no bot age, no spin source.
+        loop = sitem("i1", "in_progress", 100, links=[dlink("ctx_a1", 30, 29), dlink("ctx_a2", 20, 19), dlink("ctx_a3", 10, 9),
+                                                      pr_link("o/r#7", "open")])
+        snap = mksnap([loop, sitem("i3", "in_progress", 100), sitem("w1", "waiting", 100), sitem("d1", "done", 60, 4),
+                       sitem("c1", "canceled", 60, 4)],
+                      [sitem("i2", "in_progress", 100, links=[pr_link("o/r#7", "open")])],
+                      events={"i1": [evt(100, "made")], "i3": [evt(100, "made")], "i2": [evt(100, "made")]})
+        recs = [rec(29, "b1", "i1", 20000, "ctx_a1"), rec(19, "b1", "i1", 20000, "ctx_a2"), rec(9, "b1", "i1", 20000, "ctx_a3"),
+                rec(8, "b1", "w1", 3000), rec(8, "b1", "d1", 100), rec(8, "b1", "c1", 200), rec(8, "b2", "i2", 900),
+                rec(8, "b1", "i3", 50)]
+        wins = {f"ctx_a{k}": window("b1", "i1", 30, 29, WT_A) for k in (1, 2, 3)}
+        commits = Commits()
+        m = spend.build(snap, conf(), recs, wins, now=NOW, commits=commits)
+        self.assertEqual(m["labels_status"], {
+            "busy_no_progress": "evaluated", "done_without_evidence": "not_evaluated:closer_events_unavailable",
+            "cost_no_delivery": "not_evaluated:delivery_history_incomplete",
+            "overlap": "not_evaluated:handoff_source_unavailable",
+            "no_work": "not_evaluated:delivery_history_incomplete", "spinning": "not_evaluated:spin_source_unavailable",
+            "canceled_split": "not_evaluated:closer_events_unavailable"})
+        # Nothing was raised for any label that could not be evaluated, and nothing is waste "candidate"
+        # just because it could not be told.
+        self.assertEqual(m["redundancy"]["labels"], [])
+        for key, p in m["periods"].items():
+            self.assertEqual([l["label"] for l in p["labels"]], [], key)
+        week = m["periods"]["7d"]
+        b = week["buckets"]
+        self.assertEqual(b["progress_unknown"]["total_tokens"], 60000 + 3000 + 900)  # PR links with no time; waiting has no events
+        self.assertEqual(b["in_progress_no_progress"]["total_tokens"], 50)            # i3: events known, nothing moved
+        self.assertEqual(b["canceled_unknown"]["total_tokens"], 200)
+        self.assertEqual(week["waste"]["candidate_tokens"], 50)
+        self.assertEqual(week["waste"]["unknown_tokens"], 60000 + 3000 + 900 + 200)
+        reasons = {(c["label"], c["reason"]) for c in m["redundancy"]["checked_not_flagged"]}
+        self.assertIn(("overlap", "handoff_unverifiable"), reasons)
+        self.assertEqual({c["reason"] for c in week["checked_not_flagged"]} - {"closer_unverifiable"}, set())
+
+
 # ---------------------------------------------------------------- guardrails
 
 class GuardrailTests(SpendCase):
@@ -671,10 +864,18 @@ class GuardrailTests(SpendCase):
 
     def test_bad_thresholds_fall_back(self):
         snap, recs, wins = busy_scenario()
-        m = self.build(snap, recs, conf(busy_cost_multiple="x", busy_dispatches=-1, coverage_min_pct=None, busy_cost_amount=True),
+        m = self.build(snap, recs, conf(busy_cost_multiple="x", busy_dispatches="x", coverage_min_pct=None, busy_cost_amount=True),
                        windows=wins, commits=Commits())
         self.assertEqual(m["thresholds"], {"busy_cost_multiple": 2, "busy_cost_amount": None, "busy_dispatches": 3,
                                            "coverage_min_pct": 80})
+        # A count is a whole number of at least 1, like the spinning ones; 0.5 must not empty the dispatch list.
+        for bad in (0.5, 0, -2):
+            m = self.build(snap, recs, conf(busy_dispatches=bad), windows=wins, commits=Commits())
+            self.assertEqual(m["status"], "ok")
+            self.assertEqual(m["thresholds"]["busy_dispatches"], 1)
+        lone = mksnap([sitem("i9", "in_progress", 100)], events={"i9": []})
+        m = self.build(lone, [rec(5, "b1", "i9", 90000)], conf(busy_dispatches=0.5, busy_cost_amount=0.01), commits=Commits())
+        self.assertEqual(m["status"], "ok")        # spend and no dispatch link at all: no IndexError
 
     def test_defaults_are_listed_in_the_config(self):
         th = config_mod.DEFAULTS["thresholds"]
@@ -778,7 +979,9 @@ class FixtureTests(UsageCase):
         # What the fixture's items say: Atlas and Juno's done items have nothing to check, the rest is still open.
         week = m["periods"]["7d"]["buckets"]
         self.assertEqual(week["done_without_evidence"]["total_tokens"], 4299 + 3300)
-        self.assertEqual(week["in_progress_no_progress"]["total_tokens"], 13310 + 2000)
+        # The fixture's open items come with no events: whether they moved is unknown, not "no progress".
+        self.assertEqual(week["in_progress_no_progress"]["total_tokens"], 0)
+        self.assertEqual(week["progress_unknown"]["total_tokens"], 13310 + 2000)
         self.assertEqual(rows[0][1], rows[1][1])        # the whole fixture sits inside 7 days
         self.assertEqual(m["periods"]["7d"]["unattributed"]["total_tokens"], 22 + 550 + 440 + 77)
 

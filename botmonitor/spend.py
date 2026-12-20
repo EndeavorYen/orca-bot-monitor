@@ -34,7 +34,7 @@ import sys
 import time
 
 from . import history, usage
-from .config import DEFAULTS, bot_roles
+from .config import DEFAULTS, bot_roles, threshold
 
 HOUR_MS = 3600 * 1000
 DAY_MS = 24 * HOUR_MS
@@ -58,9 +58,13 @@ BUCKETS = (
     ("done_without_evidence", "review"),
     ("in_progress_with_progress", "no"),
     ("in_progress_no_progress", "candidate"),
+    # Whether the item moved cannot be told (no events for it, or a PR / URL link with no time), or
+    # the item was delivered before the period: never "no progress", never a waste candidate.
+    ("progress_unknown", "unknown"),
     ("item_unknown", "unknown"),    # tied to a bot's dispatch, but the item is not in the snapshot
 )
 WASTE_KIND = dict(BUCKETS)
+CLOSER_BUCKETS = ("canceled_by_bot", "direction_changed")   # need to know who closed the item
 
 LABELS = ("busy_no_progress", "done_without_evidence", "cost_no_delivery", "overlap", "no_work")
 
@@ -203,9 +207,11 @@ def _facts(item, bot_id, role, evs, now):
     waiting = None
     if status == "needs_you":
         waiting = "needs_you"
+    elif status in ("done", "canceled"):
+        waiting = None      # a snooze left on a closed item means nothing
     elif (item.get("snoozedUntil") or 0) > now:
         waiting = "owner_paused"
-    elif status not in ("done", "canceled") and evs:
+    elif evs:
         last = [e for e in evs if e.get("kind") == "status"][-1:]
         if last and last[0].get("actor") == "owner" and last[0].get("to") == "planned" \
                 and last[0].get("cause") != "answer" and last[0].get("from") != "needs_you":
@@ -232,16 +238,20 @@ def _in_scope(f, start, end):
 
 
 def _progress(f, start, end):
-    """Why an open item counts as having progress in the period: a status event by the bot or its
-    worker, or a PR / URL / file link with a known time inside it. Owner events and links of
-    unknown time are not evidence of progress."""
-    why = []
+    """Did an open item move in the period? True: a status event by the bot or its worker, or a
+    PR / URL / file link with a known time inside it. False: its events are known and nothing moved,
+    and every such link has a time outside it. None: cannot tell (no events for the item, or a link
+    with no time: it may be new). Owner events do not count as progress."""
+    evs = f["events"]
     if any(e.get("kind") == "status" and e.get("actor") not in ("owner", "orca", "") and start <= (e.get("at") or 0) <= end
-           for e in f["events"] or []):
-        why.append("status_event")
-    if any(start <= (t or 0) <= end for t in (_link_time(l) for l in _evidence_links(f["item"]))):
-        why.append("new_link")
-    return why
+           for e in evs or []):
+        return True
+    times = [_link_time(l) for l in _evidence_links(f["item"])]
+    if any(t is not None and start <= t <= end for t in times):
+        return True
+    if evs is None or any(t is None for t in times):
+        return None
+    return False
 
 
 # ---------------------------------------------------------------- the model
@@ -264,8 +274,8 @@ def _bucket(c, rec, start, end, moved):
         # Nothing says it was delivered, so a spin window can still claim it.
         return "spinning" if _spinning(c, rec) else "item_unknown"
     status = f["status"]
-    if status == "done" and f["delivered"]:
-        return "delivered"
+    if status == "done" and f["delivered"] and start <= f["closed_at"] <= end:
+        return "delivered"          # completed inside the period, like the delivery count
     if _spinning(c, rec):
         return "spinning"
     if status == "canceled":
@@ -273,10 +283,12 @@ def _bucket(c, rec, start, end, moved):
     if f["waiting_on_you"]:
         return "waiting_on_you"
     if status == "done":
-        return "done_without_evidence"
+        # Delivered before the period and still spending: nothing here says why.
+        return "progress_unknown" if f["delivered"] else "done_without_evidence"
     if f["uid"] not in moved:
-        moved[f["uid"]] = bool(_progress(f, start, end))
-    return "in_progress_with_progress" if moved[f["uid"]] else "in_progress_no_progress"
+        moved[f["uid"]] = _progress(f, start, end)
+    seen = moved[f["uid"]]
+    return "progress_unknown" if seen is None else "in_progress_with_progress" if seen else "in_progress_no_progress"
 
 
 def _entry(label, reason, **extra):
@@ -308,7 +320,8 @@ def _busy(c, f, spend, median, start, end, days, bot):
     a_met = value > 0 and (value >= multiple * median or (amount is not None and value >= amount))
     if not a_met:
         return None, None
-    base = {"bot": f["bot"], "item": uid, "period": f"{days}d", "cost": spend["cost"], "tokens": spend["total_tokens"]}
+    base = {"bot": f["bot"], "item": uid, "period": f"{days}d", "cost": spend["cost"], "tokens": spend["total_tokens"],
+            "unpriced_tokens": spend["unpriced_tokens"]}
     why = None
     if f["status"] == "needs_you":
         why = "needs_you"
@@ -327,7 +340,7 @@ def _busy(c, f, spend, median, start, end, days, bot):
                    if l.get("kind") == "dispatch" and usage.any_ms(l.get("startedAt")) is not None),
                   key=lambda p: p[0])
     counted = [(t, l) for t, l in sent if start <= t <= end and t > owner_at]
-    need = int(_num(th, "busy_dispatches"))
+    need = threshold(th, "busy_dispatches")
     ev_b = {"met": len(counted) >= need, "dispatches": len(counted), "needed": need,
             "since": max(start, owner_at), "reset_by_owner": owner_at > start}
     if len(counted) == 1 and counted[0][1].get("state") in c.live:
@@ -365,7 +378,8 @@ def _done_without_evidence(c, f, spend, days, redact):
     """§3.6: done with nothing to check (L1), no commit on its worktrees, closed by the bot."""
     item, base = f["item"], {"bot": f["bot"], "item": f["uid"], "period": f"{days}d",
                              "cost": spend["cost"] if spend else 0.0 if c.priced else None,
-                             "tokens": spend["total_tokens"] if spend else 0}
+                             "tokens": spend["total_tokens"] if spend else 0,
+                             "unpriced_tokens": spend["unpriced_tokens"] if spend else 0}
     if f["role"] in NO_PR_ROLES:
         return None, _entry("done_without_evidence", "role_research", **base)
     if f["closer"] == "owner":
@@ -417,12 +431,23 @@ def _period(c, days):
         if name == "spinning" and c.spin is None:
             row["status"] = "not_evaluated"
             row["reason"] = "spin_source_unavailable"
+        if name in CLOSER_BUCKETS and not c.closer_ok:
+            # Nobody can say who closed the item without its events: 0 here is not "checked, clean".
+            row["status"] = "not_evaluated"
+            row["reason"] = "closer_events_unavailable"
         buckets[name] = row
     candidate = [n for n, w in BUCKETS if w == "candidate" and buckets[n]["status"] == "evaluated"]
+    unknown = [n for n, w in BUCKETS if w == "unknown"]
     waste = {"candidate_buckets": candidate,
              "candidate_tokens": sum(buckets[n]["total_tokens"] for n in candidate),
              "candidate_cost": round(sum(by_bucket[n].cost for n in candidate), 6) if priced else None,
              "candidate_share_pct": _pct(sum((by_bucket[n].cost if priced else by_bucket[n].total) for n in candidate), att_value),
+             # Money the model cannot place (who canceled, whether the item moved, which item): not waste, not clean.
+             "unknown_buckets": unknown,
+             "unknown_tokens": sum(buckets[n]["total_tokens"] for n in unknown),
+             "unknown_cost": round(sum(by_bucket[n].cost for n in unknown), 6) if priced else None,
+             "unknown_unpriced_tokens": sum(by_bucket[n].unpriced for n in unknown) if priced else 0,
+             "unknown_share_pct": _pct(sum((by_bucket[n].cost if priced else by_bucket[n].total) for n in unknown), att_value),
              "not_evaluated": [n for n, _w in BUCKETS if buckets[n]["status"] == "not_evaluated"]}
 
     # Delivery levels and completion (§3.2, §3.3), by item.
@@ -462,6 +487,7 @@ def _period(c, days):
             "last_link": {"kind": last.get("kind"), "state": last.get("state")} if last else None,
             "cost": round(sp.cost, 6) if sp and c.priced else None if not c.priced else 0.0,
             "tokens": sp.total if sp else 0,
+            "unpriced_tokens": sp.unpriced if sp and c.priced else 0,
             # Original text side by side with the deliverables; whether it was met is the owner's call.
             "done_means": None if c.redact else item.get("doneMeans"),
             "close_note": None if c.redact else item.get("closeNote"),
@@ -506,7 +532,8 @@ def _period(c, days):
         deliv = levels(fs)
         out_bots[b["id"]] = {
             "name": b.get("name"), "role": c.roles.get(b.get("name")), "spend": spend,
-            "buckets": {n: {"tokens": a.total, "cost": round(a.cost, 6) if priced else None}
+            "buckets": {n: {"tokens": a.total, "cost": round(a.cost, 6) if priced else None,
+                            "unpriced_tokens": a.unpriced if priced else 0}
                         for n, a in row["buckets"].items()},
             "delivery": deliv, "completion": completion(fs),
             # None, not zero or infinity, when nothing was delivered (or there is no price table).
@@ -532,6 +559,7 @@ def _redundancy(c):
     labels, checked = [], []
     spend_ok = c.read_days >= days
     delivery_ok = c.closed_item_days >= days
+    runs_ok = c.runs_days >= days
     recs = [r for r in c.records if start <= r["ts"] <= end and r["bot"] is not None]
     per_bot = {}
     for r in recs:
@@ -553,14 +581,14 @@ def _redundancy(c):
     for b in c.bots:
         bid, role = b["id"], c.roles.get(b.get("name"))
         agg = per_bot.get(bid)
-        value = (agg.cost if c.priced else agg.total) if agg else 0
+        spent = bool(agg and agg.total > 0)      # by tokens: an unpriced model still spent them
         base = {"bot": bid, "period": f"{days}d", "cost": round(agg.cost, 6) if agg and c.priced else 0.0 if c.priced else None,
-                "tokens": agg.total if agg else 0}
+                "tokens": agg.total if agg else 0, "unpriced_tokens": agg.unpriced if agg and c.priced else 0}
         age = bot_age(b)
 
         # cost, no delivery
         got = [f for f in scope if f["bot"] == bid and f["status"] == "done" and f["delivered"]]
-        if value > 0 and not got:
+        if spent and not got:
             spent_on = {r["item"] for r in recs if r["bot"] == bid}
             waiting = [f for f in c.facts.values() if f["bot"] == bid and f["waiting_on_you"]
                        and ((f["item"].get("createdAt") or 0) >= start or (f["item"].get("lastActivityAt") or 0) >= start
@@ -576,8 +604,10 @@ def _redundancy(c):
             elif waiting:
                 why = "waiting_on_you"
                 held_items = {f["uid"] for f in waiting}
-                held = sum(r["cost"] or 0.0 for r in recs if r["bot"] == bid and r["item"] in held_items)
-                extra = {"waiting_items": len(waiting), "waiting_on_you_cost": round(held, 6) if c.priced else None}
+                held = [r for r in recs if r["bot"] == bid and r["item"] in held_items]
+                extra = {"waiting_items": len(waiting),
+                         "waiting_on_you_cost": round(sum(r["cost"] or 0.0 for r in held), 6) if c.priced else None,
+                         "waiting_on_you_unpriced_tokens": sum(sum(r["tokens"]) for r in held if r["cost"] is None) if c.priced else 0}
             elif not delivery_ok:
                 why = "delivery_history_incomplete"
                 extra = {"listed_days": c.closed_item_days}
@@ -589,21 +619,29 @@ def _redundancy(c):
             else:
                 labels.append({"label": "cost_no_delivery", "delivered": 0, **base})
 
-        # no work: nothing touched, no real wake-up, nothing spent
+        # no work: nothing touched, no real wake-up, nothing spent. Like "cost, no delivery" it needs
+        # 30 days of what it looks at: the closed-item list, the run list and the logs.
         woke = [r for r in c.snap.get("runs") or [] if auto_bot.get(r.get("automationId")) == bid
                 and (r.get("scheduledFor") or r.get("startedAt") or 0) >= start
                 and run_category(r.get("status"), c.cfg) == "ok"]
-        if not touched_by_bot.get(bid) and not woke:
-            if not spend_ok:
-                checked.append(_entry("no_work", "spend_history_incomplete", **base, read_days=c.read_days))
-            elif value > 0:
-                pass  # it spent something (a chat of its own, say): not idle
-            elif age is not None and age < days:
-                checked.append(_entry("no_work", "bot_new", **base))
+        if not touched_by_bot.get(bid) and not woke and not spent:
+            why, extra = None, {}
+            if not delivery_ok:
+                why, extra = "delivery_history_incomplete", {"listed_days": c.closed_item_days}
+            elif not runs_ok:
+                why, extra = "runs_history_incomplete", {"listed_days": c.runs_days}
+            elif not spend_ok:
+                why, extra = "spend_history_incomplete", {"read_days": c.read_days}
+            elif age is None:
+                why = "bot_age_unverifiable"
+            elif age < days:
+                why = "bot_new"
+            if why:
+                checked.append(_entry("no_work", why, **base, **extra))
             else:
-                # Idle seats cost nothing: no waste, cost 0. What the item and run lists could see is said.
-                labels.append({"label": "no_work", "paused": bool(b.get("paused")), "bot_age_known": age is not None,
-                               "observed_days": {"items": c.closed_item_days, "runs": RUNS_LISTED_DAYS}, **base})
+                # Idle seats cost nothing: no waste, cost 0.
+                labels.append({"label": "no_work", "paused": bool(b.get("paused")),
+                               "observed_days": {"items": c.closed_item_days, "runs": c.runs_days}, **base})
 
     # overlap
     touched = [f for fs in touched_by_bot.values() for f in fs]
@@ -644,24 +682,52 @@ def _redundancy(c):
         else:
             labels.append({"label": "overlap", **base})
     return {"days": days, "start": start, "end": end, "spend_history_complete": spend_ok,
-            "delivery_history_complete": delivery_ok, "handoff_source": "provided" if c.handoffs is not None else "unavailable",
+            "delivery_history_complete": delivery_ok, "runs_history_complete": runs_ok, "handoff_source": "provided" if c.handoffs is not None else "unavailable",
             "labels": labels, "checked_not_flagged": checked}
 
 
+def _labels_status(c):
+    """{name: "evaluated" | "not_evaluated:<reason>"} for the five labels, the spinning bucket and the
+    canceled split, so nothing that could not be checked reads as "checked, clean"."""
+    def verdict(*reasons):
+        why = next((r for ok, r in reasons if not ok), None)
+        return "evaluated" if why is None else f"not_evaluated:{why}"
+
+    open_items = [f for f in c.facts.values() if f["status"] in ("planned", "in_progress")]
+    closed = [f for f in c.facts.values() if f["status"] in ("done", "canceled")]
+    git = (c.commits is not None, "git_source_unavailable")
+    ages = any(usage.any_ms(b.get("createdAt")) is not None for b in c.bots)
+    days = REDUNDANCY_DAYS
+    history = [(c.closed_item_days >= days, "delivery_history_incomplete"), (c.read_days >= days, "spend_history_incomplete")]
+    return {
+        "busy_no_progress": verdict(git, (not open_items or any(f["events"] is not None for f in open_items),
+                                          "events_unavailable")),
+        "done_without_evidence": verdict((c.closer_ok, "closer_events_unavailable"), git),
+        "cost_no_delivery": verdict(*history, (ages, "bot_age_unverifiable")),
+        "overlap": verdict((c.handoffs is not None, "handoff_source_unavailable")),
+        "no_work": verdict(history[0], (c.runs_days >= days, "runs_history_incomplete"), history[1],
+                           (ages, "bot_age_unverifiable")),
+        "spinning": verdict((c.spin is not None, "spin_source_unavailable")),
+        "canceled_split": verdict((c.closer_ok, "closer_events_unavailable")),
+    }
+
+
 def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, handoffs=None, commits=None,
-          read_days=REDUNDANCY_DAYS, closed_item_days=None, usage_complete=None, redact=False):
+          read_days=REDUNDANCY_DAYS, closed_item_days=None, runs_days=None, usage_complete=None, redact=False):
     """The spend model for one snapshot. ``records`` come from ``records_from_usage``.
 
     ``spin``: list of {"bot", "item" (or None), "start", "end"} windows, or None when no source
     exists (``spin_source: unavailable``). ``handoffs``: list of {"bots": [id, id]}, or None.
     ``commits``: ``commits(path, since_ms, until_ms)``, or None. ``read_days``: how far back the logs
-    were read. ``closed_item_days``: how far back closed items are listed (default: the source's)."""
+    were read. ``closed_item_days`` / ``runs_days``: how far back closed items and automation runs are
+    listed (default: what the source lists)."""
     if closed_item_days is None:
         from .source import CLOSED_ITEM_DAYS as closed_item_days
     c = _Ctx()
     c.snap, c.cfg, c.now = snap, cfg, int(now or snap.get("now") or time.time() * 1000)
     c.th = cfg.get("thresholds") or {}
     c.redact, c.read_days, c.closed_item_days = bool(redact), read_days, closed_item_days
+    c.runs_days = RUNS_LISTED_DAYS if runs_days is None else runs_days
     c.live = set(cfg.get("live_dispatch_states") or ())
     c.windows, c.commits = windows or {}, commits
     c.spin = [w for w in spin if isinstance(w, dict)] if isinstance(spin, list) else None
@@ -679,6 +745,9 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
         for item in (snap.get("items") or {}).get(b["id"]) or []:
             if item.get("uid"):
                 c.facts[item["uid"]] = _facts(item, b["id"], c.roles.get(b.get("name")), _events_of(events, item["uid"]), c.now)
+    closed = [f for f in c.facts.values() if f["status"] in ("done", "canceled")]
+    # Who closed an item is known only from its events, which the source reads for open items.
+    c.closer_ok = not closed or any(f["events"] is not None for f in closed)
     c.records = []
     for r in records:
         cost = usage.message_cost(prices, r.get("model"), r.get("variant"), r["tokens"]) if c.priced else None
@@ -687,9 +756,9 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
     out = {
         "status": "ok", "estimate": True, "basis": "api_price_estimate", "now": c.now, "prices": pinfo,
         "spin_source": c.spin_source, "git_source": "provided" if commits is not None else "unavailable",
-        "usage_complete": usage_complete,
-        "thresholds": {k: _num(c.th, k)
-                       for k in ("busy_cost_multiple", "busy_cost_amount", "busy_dispatches", "coverage_min_pct")},
+        "usage_complete": usage_complete, "labels_status": _labels_status(c),
+        "thresholds": {**{k: _num(c.th, k) for k in ("busy_cost_multiple", "busy_cost_amount", "coverage_min_pct")},
+                       "busy_dispatches": threshold(c.th, "busy_dispatches")},
         "periods": {f"{d}d": _period(c, d) for d in days_list},
         "redundancy": _redundancy(c),
     }

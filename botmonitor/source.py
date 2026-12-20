@@ -166,7 +166,10 @@ def _events(run, cfg, items, log):
     has not moved", and "the owner paused it"). Each `bot item show` result
     is cached under (item, last event id), so only changed items are asked
     again. Items the descriptions point at ("item 963 e17171") are fetched
-    once to check whether that event came from the owner."""
+    once to check whether that event came from the owner.
+
+    An item whose events could not be read gets no entry (unknown), never an
+    empty list: "no events" must not be mistaken for "nothing happened"."""
     path = _cache_path(cfg)
     cache = _load_cache(path)
     fresh = {}
@@ -180,7 +183,7 @@ def _events(run, cfg, items, log):
             data = run("bot", "item", "show", str(number))
         except OrcaError:
             log("warning: could not read one item's events; skipped")
-            return []
+            return None     # unknown, not "no events": the item gets no entry below
         evs = [rules.compact_event(e) for e in (data.get("events") or [])]
         last = (data.get("item") or {}).get("lastEventId") or last_event
         fresh[key] = {"last": last, "events": evs}
@@ -192,6 +195,8 @@ def _events(run, cfg, items, log):
             if item.get("status") not in ("planned", "in_progress"):
                 continue
             evs = show(item["uid"], item.get("number"), item.get("lastEventId"))
+            if evs is None:
+                continue
             events[item["uid"]] = evs
             texts = [item.get("title") or "", item.get("description") or ""] + [e["text"] for e in evs if e["kind"] == "made"]
             for text in texts:
@@ -201,7 +206,7 @@ def _events(run, cfg, items, log):
     for event_id, number in wanted_refs.items():
         key = f"#{number}"
         evs = show(key, number, (cache.get(key) or {}).get("last"))
-        for e in evs:
+        for e in evs or []:
             if e["id"] == event_id:
                 ref_events[event_id] = e
     _save_cache(path, fresh)

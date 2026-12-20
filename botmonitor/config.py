@@ -139,6 +139,8 @@ def load_config(path=None, warn=None):
 # Spinning thresholds are counts and hours used as list sizes and windows:
 # whole numbers, at least 1.
 SPIN_KEYS = ("spin_runs", "spin_failures", "spin_attempts", "spin_window_hours")
+# Spend: a count of dispatches, whole and at least 1 like the spinning ones.
+WHOLE_KEYS = SPIN_KEYS + ("busy_dispatches",)
 
 
 def _whole(value):
@@ -166,7 +168,7 @@ def validate_thresholds(cfg, warn=None):
         warn("warning: thresholds must be an object; using the defaults")
         cfg["thresholds"] = copy.deepcopy(DEFAULTS["thresholds"])
     th = cfg["thresholds"]
-    for key in SPIN_KEYS:
+    for key in WHOLE_KEYS:
         value = th.get(key)
         fixed = threshold(th, key)
         if value != fixed or isinstance(value, bool):
