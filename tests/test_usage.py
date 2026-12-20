@@ -365,14 +365,14 @@ class PublicCliTests(UsageCase):
         orca = FakeOrca(self.public)
         cfg = self.cfg(cli_lookups_per_build=1)
         first = self.build(cfg, run=orca)
-        self.assertFalse(first["complete"])
+        self.assertFalse(first["reading_complete"])
         self.assertGreater(first["sources"]["orca_cli"]["pending_lookups"], 0)
         self.assertLess(self.week(first)["attributed"]["total_tokens"], TOTAL - OUTSIDE)
         shows = [c for c in orca.calls if c[1] == "worker-show"]
         self.assertEqual(len(shows), 1)
-        for _ in range(3):
+        for _ in range(4):  # worker-list plus six worker-show calls, two per build
             last = self.build(cfg, run=orca)
-        self.assertTrue(last["complete"])
+        self.assertTrue(last["reading_complete"])
         self.assertEqual(self.week(last)["attributed"]["total_tokens"], TOTAL - OUTSIDE)
         calls = len(orca.calls)
         self.build(cfg, run=orca)
@@ -383,7 +383,7 @@ class PublicCliTests(UsageCase):
         self.assertEqual(m["status"], "ok")
         self.assertEqual(self.week(m)["attributed"]["total_tokens"], 0)
         self.assertEqual(self.week(m)["unattributed"]["total_tokens"], TOTAL)
-        self.assertFalse(m["complete"])
+        self.assertFalse(m["reading_complete"])
 
 
 class TimeTests(unittest.TestCase):
@@ -475,10 +475,10 @@ class CacheTests(UsageCase):
         cfg = self.cfg(read_budget_seconds=0)
         first = self.build(cfg)
         self.assertEqual(first["sources"]["claude_logs"]["read"] + first["sources"]["codex_logs"]["read"], 1)
-        self.assertFalse(first["complete"])
+        self.assertFalse(first["reading_complete"])
         for _ in range(10):
             last = self.build(cfg)
-        self.assertTrue(last["complete"])
+        self.assertTrue(last["reading_complete"])
         self.assertEqual(self.week(last)["total"]["total_tokens"], TOTAL)
 
 
@@ -518,9 +518,9 @@ class PerformanceTests(UsageCase):
             cold = self.build(cfg)
             cold_s = time.monotonic() - t
             self.assertLess(cold_s, serve_mod.DEFAULT_TTL, f"one build took {cold_s:.1f} s")
-            if cold["complete"]:
+            if cold["reading_complete"]:
                 break
-        self.assertTrue(cold["complete"])
+        self.assertTrue(cold["reading_complete"])
         self.assertEqual(cold["sources"]["claude_logs"]["files"], self.SESSIONS + 6)
         self.assertEqual(self.week(cold)["total"]["total_tokens"], TOTAL + self.SESSIONS * 12 * 2)
 
@@ -596,6 +596,295 @@ class MonitorTests(UsageCase):
             m = usage.build_safe(self.snap, self.cfg(), now=NOW, run=FakeOrca(self.public))
         self.assertEqual(m, {"status": "error", "error": "RuntimeError"})
         self.assertIn("page is unaffected", err.getvalue())
+
+
+class KillSwitchTests(UsageCase):
+    def test_anything_but_an_explicit_true_reads_nothing(self):
+        boom = mock.Mock(side_effect=AssertionError("touched a source while turned off"))
+        for value in (False, None, "off", "false", 0, 1, [], {}, {"enabled": False}, {"enabled": 0},
+                      {"enabled": "false"}, {"enabled": "no"}, {"enabled": "true"}, {"enabled": None}, {"enabled": 1}):
+            cfg = self.cfg()
+            cfg["usage"] = copy.deepcopy(value)
+            with mock.patch.object(builtins, "open", boom), mock.patch.object(usage.os, "walk", boom), \
+                    mock.patch.object(usage.os, "stat", boom), mock.patch.object(usage.sqlite3, "connect", boom), \
+                    mock.patch.object(subprocess, "run", boom):
+                m = usage.build(self.snap, cfg, now=NOW, run=boom)
+            self.assertEqual(m["status"], "off", repr(value))
+            explicit_off = isinstance(value, dict) and value.get("enabled") is False
+            self.assertEqual("setting_error" in m, not explicit_off, repr(value))
+        boom.assert_not_called()
+        self.assertEqual(self.build()["status"], "ok")
+
+    def test_config_file_false_turns_it_off(self):
+        path = os.path.join(self.tmp, "c.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"usage": False}, fh)
+        cfg = config_mod.load_config(path, warn=lambda _m: None)
+        self.assertEqual(usage.build(self.snap, cfg, now=NOW, run=FakeOrca(self.public))["status"], "off")
+
+
+class WindowTests(UsageCase):
+    """Plan B from the review: start = min(link startedAt, worker-show dispatchedAt),
+    end = max(settledAt, completedAt); overlaps resolved by session."""
+
+    def show(self, public, ctx, start, end, wt="fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta"):
+        public["worker_show"][ctx] = {"dispatch": {"id": ctx, "dispatchedAt": start, "completedAt": end},
+                                      "worker": {"dispatchId": ctx, "worktreeId": wt}}
+
+    def test_dispatch_started_before_its_link_says(self):
+        public = copy.deepcopy(self.public)
+        self.show(public, "ctx_fxb3", "2031-03-04 13:40:00", "2031-03-04 14:30:00")
+        w = self.week(self.build(run=FakeOrca(public)))
+        # msg_fxb04 (13:45) now falls in ctx_fxb3, which really began at 13:40.
+        self.assertEqual(w["dispatches"]["ctx_fxb3"]["total_tokens"], PER_DISPATCH["ctx_fxb3"] + 550)
+        self.assertEqual(w["dispatches"]["ctx_fxb3"]["start"], usage.utc_text_ms("2031-03-04 13:40:00"))
+        self.assertEqual(w["unattributed"]["reasons"]["outside_window"], 22)
+
+    def test_work_after_completed_at_counts(self):
+        alpha = "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-alpha"
+        # The link settles later than worker-show's completedAt: the later one wins.
+        snap = copy.deepcopy(self.snap)
+        snap["items"]["b-fx1"][0]["links"][0]["settledAt"] = usage.utc_text_ms("2031-03-04 11:45:00")
+        public = copy.deepcopy(self.public)
+        self.show(public, "ctx_fxa1", "2031-03-04 10:00:00", "2031-03-04 11:00:00", alpha)
+        w = self.week(self.build(snap=snap, run=FakeOrca(public)))
+        self.assertEqual(w["dispatches"]["ctx_fxa1"]["total_tokens"], PER_DISPATCH["ctx_fxa1"] + 22)  # msg_fxa04, 11:30
+        # And the other way round: completedAt later than the link's settledAt.
+        usage.clear_memory()
+        shutil.rmtree(os.path.join(self.tmp, "cache"), ignore_errors=True)
+        public = copy.deepcopy(self.public)
+        self.show(public, "ctx_fxa1", "2031-03-04 10:00:00", "2031-03-04 11:40:00", alpha)
+        w = self.week(self.build(run=FakeOrca(public)))
+        self.assertEqual(w["dispatches"]["ctx_fxa1"]["total_tokens"], PER_DISPATCH["ctx_fxa1"] + 22)
+
+    def test_overlap_is_resolved_by_session(self):
+        # Another dispatch shares wt-alpha from 10:30 to 11:30 with its own session.
+        snap = copy.deepcopy(self.snap)
+        snap["items"]["b-fx3"][0]["links"].append(
+            {"kind": "dispatch", "ref": "ctx_fxz1", "state": "completed",
+             "startedAt": usage.utc_text_ms("2031-03-04 10:30:00"), "settledAt": usage.utc_text_ms("2031-03-04 11:30:00")})
+        public = copy.deepcopy(self.public)
+        self.show(public, "ctx_fxz1", "2031-03-04 10:30:00", "2031-03-04 11:30:00",
+                  "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-alpha")
+        folder = os.path.join(self.claude, "-srv-fx-wt-alpha-z")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "sz000001.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+            for n, (ts, out) in enumerate((("10:45", 1000), ("11:15", 2000))):
+                fh.write(json.dumps({"type": "assistant", "timestamp": f"2031-03-04T{ts}:00.000Z", "sessionId": "sz000001",
+                                     "cwd": "/srv/fx/wt-alpha", "requestId": f"req_fxz{n}",
+                                     "message": {"id": f"msg_fxz{n}", "model": "fx-model-large",
+                                                 "usage": {"input_tokens": 0, "output_tokens": out,
+                                                           "cache_read_input_tokens": 0,
+                                                           "cache_creation_input_tokens": 0}}}) + "\n")
+        self.touch_all(NOW)
+        w = self.week(self.build(snap=snap, run=FakeOrca(public)))
+        # 10:30 and 10:40 (sa000001) and 10:45 (sz000001) sit in both windows; each session's
+        # unambiguous messages (10:01/10:20 and 11:15) say which dispatch it works for.
+        self.assertEqual(w["dispatches"]["ctx_fxa1"]["total_tokens"], PER_DISPATCH["ctx_fxa1"])
+        self.assertEqual(w["dispatches"]["ctx_fxz1"]["total_tokens"], 3000)
+        self.assertEqual(w["unattributed"]["reasons"]["ambiguous"], 0)
+
+    def test_message_on_a_shared_boundary_goes_to_one_window(self):
+        dispatches = {
+            "A": {"bot": "b", "item": None, "start": 0, "end": 100, "public": True, "worktree": "/w", "worktree_public": True,
+                  "sessions": set()},
+            "B": {"bot": "b", "item": None, "start": 100, "end": 200, "public": True, "worktree": "/w", "worktree_public": True,
+                  "sessions": set()},
+        }
+        messages = {k: {"ts": ts, "sessions": set(), "cwds": {"/w"}} for k, ts in (("m0", 0), ("m100", 100), ("m199", 199))}
+        got = usage.attribute(messages, dispatches, now=1000)
+        self.assertEqual({k: v[0] for k, v in got.items()}, {"m0": "A", "m100": "B", "m199": "B"})
+
+    def test_stopped_link_without_an_end_is_not_open(self):
+        snap = copy.deepcopy(self.snap)
+        snap["items"]["b-fx3"][0]["links"][1]["state"] = "stopped"  # ctx_fxc2, settledAt null
+        public = copy.deepcopy(self.public)
+        public["worker_show"]["ctx_fxc2"]["dispatch"]["completedAt"] = None
+        m = self.build(snap=snap, run=FakeOrca(public))
+        self.assertEqual(m["sources"]["orca_cli"]["closed_without_end"], 1)
+        self.assertNotIn("ctx_fxc2", self.week(m)["dispatches"])
+        self.assertEqual(self.week(m)["unattributed"]["reasons"]["outside_window"], 22 + 550 + 340)
+
+
+class PeriodGapTests(UsageCase):
+    def test_thirty_days_on_the_public_path_is_never_complete(self):
+        m = self.build()
+        week, month = m["periods"]["7d"], m["periods"]["30d"]
+        self.assertTrue(week["complete"])
+        self.assertEqual(week["gaps"], [])
+        self.assertFalse(month["complete"])
+        self.assertEqual([g["code"] for g in month["gaps"]], ["older_dispatches_not_listed"])
+        self.assertIn("15 days", month["gaps"][0]["note"])
+        self.assertEqual(month["gaps"][0]["listed_since"], NOW - 15 * DAY)
+        self.assertTrue(m["reading_complete"])
+        self.assertFalse(m["complete"])
+
+    def test_internal_dispatch_table_closes_the_gap(self):
+        build_internal_dbs(self.orca)
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["periods"]["30d"]["gaps"], [])
+        self.assertTrue(m["complete"])
+
+
+class InternalShapeTests(UsageCase):
+    def set_records(self, value):
+        build_internal_dbs(self.orca)
+        con = sqlite3.connect(os.path.join(self.orca, "agent-session-domain.db"))
+        con.execute("UPDATE agent_session_records SET record_json = ?", (value,))
+        con.commit()
+        con.close()
+
+    def test_changed_json_shape_is_reported_and_public_path_stands(self):
+        self.set_records(json.dumps({"handles": [{"handle": {"provider": "claude", "sessionId": "x"}}]}))
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "schema_changed")
+        self.assertEqual(m["sources"]["orca_internal"]["schema_changed"],
+                         ["agent-session-domain.db:agent_session_records.record_json.providerHandleChain"])
+        w = self.week(m)
+        for ctx, n in PER_DISPATCH.items():
+            self.assertEqual(w["dispatches"][ctx]["total_tokens"], n)
+
+    def test_record_json_stored_as_blob_is_read(self):
+        build_internal_dbs(self.orca)
+        con = sqlite3.connect(os.path.join(self.orca, "agent-session-domain.db"))
+        rows = con.execute("SELECT session_id, record_json FROM agent_session_records").fetchall()
+        for sid, raw in rows:
+            con.execute("UPDATE agent_session_records SET record_json = ? WHERE session_id = ?", (raw.encode(), sid))
+        con.commit()
+        con.close()
+        self.assertEqual(self.build(self.cfg(internal=True))["internal_source"], "ok")
+
+    def test_unreadable_times_are_a_schema_change(self):
+        build_internal_dbs(self.orca)
+        con = sqlite3.connect(os.path.join(self.orca, "orchestration.db"))
+        con.execute("UPDATE dispatch_contexts SET dispatched_at = 'soon'")
+        con.commit()
+        con.close()
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "schema_changed")
+        self.assertIn("orchestration.db:dispatch_contexts.dispatched_at", m["sources"]["orca_internal"]["schema_changed"])
+
+    def test_locked_database_is_given_up_quickly(self):
+        build_internal_dbs(self.orca)
+        locker = sqlite3.connect(os.path.join(self.orca, "orchestration.db"), isolation_level=None)
+        locker.execute("BEGIN EXCLUSIVE")
+        try:
+            t = time.monotonic()
+            m = self.build(self.cfg(internal=True))
+            took = time.monotonic() - t
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+        self.assertIn("orchestration.db", m["sources"]["orca_internal"]["missing"])
+        self.assertLess(took, 3)
+
+    def test_folder_with_percent_in_its_name(self):
+        self.orca = os.path.join(self.tmp, "orca%20data#x")
+        os.makedirs(self.orca)
+        build_internal_dbs(self.orca)
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "ok")
+
+
+class RobustnessTests(UsageCase):
+    def test_worker_without_an_answer_is_asked_again(self):
+        public = copy.deepcopy(self.public)
+        public["worker_list"]["workers"] = []
+        saved = public["worker_show"]
+        public["worker_show"] = {c: {"dispatch": v["dispatch"], "worker": None} for c, v in saved.items()}
+        first = self.build(run=FakeOrca(public))
+        self.assertEqual(self.week(first)["dispatches"], {})
+        public["worker_show"] = saved
+        public["worker_list"] = self.public["worker_list"]
+        later = self.build(now=NOW + 11 * 60 * 1000, run=FakeOrca(public))
+        self.assertEqual({k: v["total_tokens"] for k, v in self.week(later)["dispatches"].items()}, PER_DISPATCH)
+
+    def test_worker_list_is_paginated(self):
+        class Paged(FakeOrca):
+            def __call__(self, *args):
+                if args[:2] == ("orchestration", "worker-list"):
+                    self.calls.append(args)
+                    rows = self.public["worker_list"]["workers"]
+                    if "--cursor" in args:
+                        return {"workers": rows[1:], "nextCursor": None}
+                    return {"workers": rows[:1], "nextCursor": "page-2"}
+                return super().__call__(*args)
+
+        orca = Paged(self.public)
+        self.build(run=orca)
+        pages = [c for c in orca.calls if c[1] == "worker-list"]
+        self.assertEqual(len(pages), 2)
+        self.assertIn("page-2", pages[1])
+
+    def test_rewritten_log_with_new_content_is_read_again(self):
+        path = os.path.join(self.claude, "-srv-fx-notes", "sa000004-0000-4000-8000-000000000004.jsonl")
+        self.build()
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh]
+        rows[1]["message"]["id"] = "msg_fxn09"
+        rows[1]["message"]["usage"]["output_tokens"] = 7000  # same file, different (longer) content
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
+        os.utime(path, (NOW / 1000 + 5, NOW / 1000 + 5))
+        self.assertEqual(self.week(self.build())["total"]["total_tokens"], TOTAL - 70 + 7000)
+
+    def test_unreadable_log_is_counted_and_not_complete(self):
+        real = usage._scan
+        locked = os.path.join(self.claude, "-srv-fx-notes", "sa000004-0000-4000-8000-000000000004.jsonl")
+
+        def scan(path, *a):
+            if path == locked:
+                raise PermissionError(13, "denied")
+            return real(path, *a)
+
+        with mock.patch.object(usage, "_scan", scan):
+            m = self.build()
+        self.assertEqual(m["sources"]["claude_logs"]["unreadable"], 1)
+        self.assertFalse(m["reading_complete"])
+        self.assertFalse(m["complete"])
+        self.assertEqual(self.week(m)["total"]["total_tokens"], TOTAL - 77)
+
+    def test_damaged_cache_is_rebuilt(self):
+        self.build()
+        path = os.path.join(self.tmp, "cache", "usage.json")
+        with open(path, encoding="utf-8") as fh:
+            cache = json.load(fh)
+        first = next(iter(cache["files"]))
+        del cache["files"][first]["offset"]
+        cache["files"][next(iter(list(cache["files"])[1:]))]["rows"] = [["bad"]]
+        cache["workers"]["ctx_fxa1"] = "an old string value"
+        for damaged in (cache, dict(cache, files=[]), dict(cache, workers=7)):
+            usage.clear_memory()
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(damaged, fh)
+            for _ in range(2):
+                m = self.build()
+                self.assertEqual(self.week(m)["total"]["total_tokens"], TOTAL)
+
+    def test_unknown_service_tier_is_unpriced(self):
+        self.assertIsNone(usage.message_cost(PRICES, "fx-model-large", "batch", [10, 100, 0, 0, 0]))
+        self.assertIsNone(usage.message_cost(PRICES, "fx-model-small", "fast", [10, 100, 0, 0, 0]))
+        agg = usage._blank()
+        usage._add(agg, {"tokens": [1, 1, 0, 0, 0], "model": "fx-model-large", "variant": "batch"}, None)
+        self.assertEqual(agg["unpriced_models"], ["fx-model-large (batch)"])
+
+    def test_offsets_and_seconds(self):
+        self.assertEqual(usage.any_ms("2031-03-04 18:00:00+08:00"), 1930384800000)
+        self.assertEqual(usage.any_ms("2031-03-04 10:00:00Z"), 1930384800000)
+        self.assertEqual(usage.any_ms(1930384800), 1930384800000)
+        self.assertEqual(usage.any_ms(1930384800000), 1930384800000)
+
+    def test_paths_fold_case_only_on_windows(self):
+        with mock.patch.object(usage, "CASE_INSENSITIVE", False):
+            self.assertNotEqual(usage.norm_path("/w/Repo"), usage.norm_path("/w/repo"))
+        with mock.patch.object(usage, "CASE_INSENSITIVE", True):
+            self.assertEqual(usage.norm_path("C:\\W\\Repo\\"), "c:/w/repo")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_cache_file_is_private(self):
+        self.build()
+        mode = os.stat(os.path.join(self.tmp, "cache", "usage.json")).st_mode & 0o777
+        self.assertEqual(mode, 0o600)
 
 
 class ConfigTests(unittest.TestCase):

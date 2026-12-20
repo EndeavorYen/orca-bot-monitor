@@ -27,8 +27,10 @@ lowers coverage. Anything that matches no window, or more than one, is
 import calendar
 import datetime
 import glob
+import hashlib
 import json
 import os
+import pathlib
 import re
 import secrets
 import sqlite3
@@ -41,9 +43,15 @@ from .config import orca_command
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DAY_MS = 24 * 3600 * 1000
 TOKEN_TYPES = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 CHUNK = 8 << 20
+HEAD_BYTES = 4096          # a rewritten log is told apart from a grown one by a hash of its start
 PRICES_STALE_DAYS = 90
+RECHECK_MS = 10 * 60 * 1000  # ask `worker-show` again about an unfinished dispatch after this long
+WORKER_LIST_PAGES = 20
+DB_TIMEOUT = 0.2           # seconds to wait on a locked internal database before giving up on it
+# Paths compare case-insensitively only where the file system does.
+CASE_INSENSITIVE = sys.platform == "win32"
 
 # The log fields the reader takes (checked against demo/usage/shapes.json by the tests).
 CLAUDE_FIELDS = ("type", "timestamp", "sessionId", "cwd", "requestId", "message.id", "message.model",
@@ -86,24 +94,30 @@ def iso_ms(text):
 
 
 def utc_text_ms(text):
-    """Orca's 'YYYY-MM-DD HH:MM:SS' (UTC, no zone) -> epoch ms; None if unreadable."""
+    """Orca's 'YYYY-MM-DD HH:MM:SS' (UTC when it has no zone; an offset such as
+    '+08:00' or 'Z' is honoured) -> epoch ms; None if unreadable."""
     if not isinstance(text, str):
         return None
+    ms = iso_ms(text)
+    if ms is not None:
+        return ms
     try:
         t = time.strptime(text.strip()[:19], "%Y-%m-%d %H:%M:%S")
     except ValueError:
-        return iso_ms(text)
+        return None
     return calendar.timegm(t) * 1000
 
 
 def any_ms(value):
-    """Epoch ms (int), UTC ISO text or Orca's UTC text -> epoch ms."""
+    """Epoch ms (a number below 10^11 is taken as seconds), UTC ISO text or Orca's UTC text -> epoch ms."""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return int(value)
+        if value != value:
+            return None
+        return int(value * 1000) if abs(value) < 1e11 else int(value)
     if isinstance(value, str):
-        return utc_text_ms(value) if "T" not in value else iso_ms(value)
+        return utc_text_ms(value)
     return None
 
 
@@ -163,10 +177,11 @@ def _discover(dirs):
 
 
 def norm_path(path):
-    """Compare paths case-insensitively with forward slashes and no trailing slash."""
+    """Forward slashes, no trailing slash; lowercased only where paths are case-insensitive (Windows)."""
     if not isinstance(path, str) or not path:
         return None
-    return path.replace("\\", "/").rstrip("/").lower() or "/"
+    path = path.replace("\\", "/").rstrip("/") or "/"
+    return path.lower() if CASE_INSENSITIVE else path
 
 
 def worktree_path(worktree_id):
@@ -210,6 +225,8 @@ def _claude_row(line, path, index):
         return None
     mid, req = msg.get("id"), obj.get("requestId")
     key = f"c|{mid}|{req if isinstance(req, str) else ''}" if isinstance(mid, str) and mid else f"f|{path}|{index}"
+    # Fast mode or a non-standard service tier may cost differently: the price table must
+    # name it (``variants``), or the message is unpriced.
     variant = next((v for v in (usage.get("speed"), usage.get("service_tier"))
                     if isinstance(v, str) and v and v != "standard"), None)
     sid, cwd = obj.get("sessionId"), obj.get("cwd")
@@ -266,56 +283,74 @@ def _codex_row(line, state):
     return [key, ts, state.get("model"), None, *toks, state.get("session"), state.get("cwd")]
 
 
+def _head_hash(fh, size):
+    fh.seek(0)
+    return hashlib.sha256(fh.read(min(size, HEAD_BYTES))).hexdigest()[:16]
+
+
 def _scan(path, kind, st, entry):
-    """Read a log from where the cached entry stopped (or from the start). Returns the new entry."""
-    if entry and st.st_size >= entry["size"] and entry.get("kind") == kind:
+    """Read a log from where the cached entry stopped (or from the start). Returns the new entry.
+
+    A log that shrank, or whose first bytes changed (rewritten, not appended), is read again from the start."""
+    with open(path, "rb") as fh:
+        head = _head_hash(fh, min(st.st_size, (entry or {}).get("head_size") or HEAD_BYTES))
+        return _scan_open(fh, path, kind, st, entry, head)
+
+
+def _scan_open(fh, path, kind, st, entry, head):
+    if (entry and st.st_size >= entry["size"] and entry.get("kind") == kind
+            and entry.get("head") == head and entry.get("head_size", 0) <= st.st_size):
         start, rows, state, broken = entry["offset"], list(entry["rows"]), dict(entry.get("state") or {}), entry.get("broken", 0)
         index = entry.get("lines", 0)
     else:
         start, rows, state, broken, index = 0, [], {}, 0, 0
     offset = start
-    with open(path, "rb") as fh:
-        fh.seek(start)
-        tail = b""
-        while True:
-            chunk = fh.read(CHUNK)
-            data = tail + chunk
+    fh.seek(start)
+    tail = b""
+    while True:
+        chunk = fh.read(CHUNK)
+        data = tail + chunk
+        if not chunk:
+            # A last line without a newline counts only if it is complete JSON.
+            lines = [data] if data.strip() else []
+            tail = b""
+        else:
+            cut = data.rfind(b"\n")
+            if cut == -1:
+                tail = data
+                continue
+            lines, tail = data[:cut].split(b"\n"), data[cut + 1:]
+        for raw in lines:
+            consumed = len(raw) + (1 if chunk else 0)
+            line = raw.rstrip(b"\r")
             if not chunk:
-                # A last line without a newline counts only if it is complete JSON.
-                lines = [data] if data.strip() else []
-                tail = b""
+                try:
+                    json.loads(line)
+                except ValueError:
+                    break  # still being written; read it next time
+            offset += consumed
+            index += 1
+            if not line.strip():
+                continue
+            if kind == "claude":
+                if b'"assistant"' not in line or b'"usage"' not in line:
+                    continue  # cheap skip: user, tool and system rows never carry usage
+                row = _claude_row(line, path, index)
             else:
-                cut = data.rfind(b"\n")
-                if cut == -1:
-                    tail = data
-                    continue
-                lines, tail = data[:cut].split(b"\n"), data[cut + 1:]
-            for raw in lines:
-                consumed = len(raw) + (1 if chunk else 0)
-                line = raw.rstrip(b"\r")
-                if not chunk:
-                    try:
-                        json.loads(line)
-                    except ValueError:
-                        break  # still being written; read it next time
-                offset += consumed
-                index += 1
-                if not line.strip():
-                    continue
-                if kind == "claude":
-                    if b'"assistant"' not in line or b'"usage"' not in line:
-                        continue  # cheap skip: user, tool and system rows never carry usage
-                    row = _claude_row(line, path, index)
-                else:
-                    row = _codex_row(line, state)
-                if row == "broken":
-                    broken += 1
-                elif row:
-                    rows.append(row)
-            if not chunk:
-                break
+                row = _codex_row(line, state)
+            if row == "broken":
+                broken += 1
+            elif row:
+                rows.append(row)
+        if not chunk:
+            break
+    head_size = min(st.st_size, HEAD_BYTES)
+    if not entry or entry.get("head") != head or start == 0:
+        head = _head_hash(fh, head_size)
+    else:
+        head_size = entry.get("head_size", head_size)
     return {"kind": kind, "mtime_ns": st.st_mtime_ns, "size": st.st_size, "offset": offset, "lines": index,
-            "rows": rows, "state": state, "broken": broken}
+            "rows": rows, "state": state, "broken": broken, "head": head, "head_size": head_size}
 
 
 # ---------------------------------------------------------------- cache
@@ -337,8 +372,26 @@ def _load_cache(path, key):
             cache = None
     if not isinstance(cache, dict) or cache.get("version") != CACHE_VERSION:
         cache = {"version": CACHE_VERSION, "files": {}, "workers": {}}
+    # A damaged part is rebuilt instead of failing every build.
+    for part in ("files", "workers"):
+        if not isinstance(cache.get(part), dict):
+            cache[part] = {}
     _MEMORY[key] = cache
     return cache
+
+
+def _entry_ok(entry, kind):
+    """Whether a cached log entry has the shape this version writes (else the log is read again)."""
+    try:
+        return (isinstance(entry, dict) and entry.get("kind") == kind
+                and all(isinstance(entry.get(k), int) and not isinstance(entry.get(k), bool)
+                        for k in ("mtime_ns", "size", "offset", "lines", "broken", "head_size"))
+                and isinstance(entry.get("head"), str) and isinstance(entry.get("state"), dict)
+                and isinstance(entry.get("rows"), list)
+                and all(isinstance(r, list) and len(r) == 11 and isinstance(r[0], str) and isinstance(r[1], int)
+                        and all(isinstance(n, int) for n in r[4:9]) for r in entry["rows"]))
+    except Exception:  # noqa: BLE001 - any oddity means "read it again"
+        return False
 
 
 def _save_cache(path, cache):
@@ -348,8 +401,11 @@ def _save_cache(path, cache):
     os.makedirs(folder, exist_ok=True)
     tmp = os.path.join(folder, f".{secrets.token_hex(6)}.tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # Only the user may read it: it holds session ids and folder paths.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(cache, separators=(",", ":")))  # one C-encoded string: much faster than json.dump
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError:
         if os.path.exists(tmp):
@@ -364,8 +420,8 @@ def clear_memory():
 
 def read_logs(ucfg, now, horizon, cache, deadline):
     """Unique messages since ``horizon``: {key: {"ts", "model", "variant", "tokens", "sessions", "cwds"}}."""
-    stats = {k: {"kind": "public", "files": 0, "read": 0, "cached": 0, "pending": 0, "stale": 0, "broken_lines": 0}
-             for k in ("claude", "codex")}
+    stats = {k: {"kind": "public", "files": 0, "read": 0, "cached": 0, "pending": 0, "stale": 0, "broken_lines": 0,
+                 "unreadable": 0} for k in ("claude", "codex")}
     files = _discover(default_dirs(ucfg))
     files.sort(key=lambda f: f[2].st_mtime_ns, reverse=True)
     old = cache["files"]
@@ -377,7 +433,10 @@ def read_logs(ucfg, now, horizon, cache, deadline):
         s = stats[kind]
         s["files"] += 1
         entry = old.get(path)
-        if entry and entry.get("kind") == kind and entry["mtime_ns"] == st.st_mtime_ns and entry["size"] == st.st_size:
+        if entry is not None and not _entry_ok(entry, kind):
+            entry = None  # damaged cache entry: read the log again
+            cache["changed"] = True
+        if entry and entry["mtime_ns"] == st.st_mtime_ns and entry["size"] == st.st_size:
             s["cached"] += 1
         elif read_any and time.monotonic() > deadline:
             # Out of time this build: keep the older reading if there is one, finish next build.
@@ -390,6 +449,7 @@ def read_logs(ucfg, now, horizon, cache, deadline):
             try:
                 entry = _scan(path, kind, st, entry)
             except OSError:
+                s["unreadable"] += 1  # locked, vanished or no permission: counted, tried again next build
                 continue
             s["read"] += 1
             read_any = True
@@ -434,9 +494,10 @@ def public_dispatches(snap):
                 if start is None:
                     no_window += 1
                     continue
-                out[link["ref"]] = {"bot": bot_id, "item": item.get("uid"), "start": start,
-                                    "end": any_ms(link.get("settledAt")), "public": True,
-                                    "worktree": None, "worktree_public": False, "sessions": set()}
+                end = any_ms(link.get("settledAt"))
+                out[link["ref"]] = {"bot": bot_id, "item": item.get("uid"), "start": start, "end": end,
+                                    "link_start": start, "link_end": end, "state": link.get("state"),
+                                    "public": True, "worktree": None, "worktree_public": False, "sessions": set()}
     return out, no_window
 
 
@@ -447,68 +508,147 @@ def _call(run, *args):
         return None
 
 
-def lookup_worktrees(dispatches, cache, run, limit, horizon):
-    """Fill each public dispatch's worktree from `worker-list` / `worker-show`, cached by dispatch id."""
+def _worker_list(run):
+    """{dispatch id: worktree id} from every page of `worker-list --full` (a cheap first pass)."""
+    out, cursor = {}, None
+    for _ in range(WORKER_LIST_PAGES):
+        args = ["orchestration", "worker-list", "--full", "--limit", "100"] + (["--cursor", cursor] if cursor else [])
+        page = _call(run, *args)
+        if not isinstance(page, dict):
+            break
+        for row in page.get("workers") or []:
+            if isinstance(row, dict) and isinstance(row.get("dispatchId"), str):
+                res = row.get("resource") if isinstance(row.get("resource"), dict) else {}
+                if isinstance(res.get("worktreeId"), str):
+                    out[row["dispatchId"]] = res["worktreeId"]
+        cursor = page.get("nextCursor")
+        if not isinstance(cursor, str) or not cursor:
+            break
+    return out
+
+
+def _settled(info):
+    """A worker-show answer that will not change: the dispatch completed and its worktree is known."""
+    return isinstance(info, dict) and info.get("asked") is not None and info.get("completed_at") is not None \
+        and bool(info.get("worktree"))
+
+
+def lookup_workers(dispatches, cache, run, limit, horizon, now):
+    """Ask the public CLI about each dispatch: its worktree, and `worker-show`'s own window
+    (``dispatchedAt``, ``completedAt``). Answers are cached by dispatch id; an unfinished or
+    incomplete answer is asked again after RECHECK_MS, never kept for good."""
     known = cache.setdefault("workers", {})
-    wanted = [c for c, d in dispatches.items() if (d["end"] or horizon) >= horizon and c not in known]
+    for ctx, info in list(known.items()):
+        if not isinstance(info, dict):
+            del known[ctx]  # damaged or from an older version
+    relevant = sorted((c for c, d in dispatches.items() if (d["end"] or now) >= horizon),
+                      key=lambda c: -dispatches[c]["start"])
+    wanted = [c for c in relevant
+              if not _settled(known.get(c)) and now - ((known.get(c) or {}).get("asked") or 0) >= RECHECK_MS]
     stats = {"kind": "public", "dispatches": len(dispatches), "lookups": 0, "pending_lookups": 0}
     if wanted and run is not None:
-        listed = _call(run, "orchestration", "worker-list", "--full", "--limit", "100") or {}
-        for row in listed.get("workers") or []:
-            if isinstance(row, dict) and isinstance(row.get("dispatchId"), str):
-                wt = (row.get("resource") or {}).get("worktreeId") if isinstance(row.get("resource"), dict) else None
-                if wt:
-                    known[row["dispatchId"]] = wt
-        stats["lookups"] += 1
-        for ctx in [c for c in wanted if c not in known]:
+        if any(not (known.get(c) or {}).get("worktree") for c in wanted):
+            for ctx, wt in _worker_list(run).items():
+                known.setdefault(ctx, {})["worktree"] = wt
+            stats["lookups"] += 1
+        # Never-asked dispatches first (newest first), then rechecks.
+        wanted.sort(key=lambda c: (known.get(c, {}).get("asked") is not None, -dispatches[c]["start"]))
+        for ctx in wanted:
             if stats["lookups"] > limit:
                 stats["pending_lookups"] += 1
                 continue
             shown = _call(run, "orchestration", "worker-show", "--dispatch", ctx, "--full")
             stats["lookups"] += 1
-            if shown is None:
+            if not isinstance(shown, dict):
                 stats["pending_lookups"] += 1  # the CLI failed: ask again next build
-            elif isinstance(shown, dict):
-                worker = shown.get("worker") if isinstance(shown.get("worker"), dict) else {}
-                known[ctx] = worker.get("worktreeId") or None
+                continue
+            worker = shown.get("worker") if isinstance(shown.get("worker"), dict) else {}
+            disp = shown.get("dispatch") if isinstance(shown.get("dispatch"), dict) else {}
+            info = known.setdefault(ctx, {})
+            info["worktree"] = worker.get("worktreeId") if isinstance(worker.get("worktreeId"), str) \
+                else info.get("worktree")
+            info["dispatched_at"] = any_ms(disp.get("dispatchedAt"))
+            info["completed_at"] = any_ms(disp.get("completedAt"))
+            info["asked"] = now
     elif wanted:
-        stats["pending_lookups"] = len(wanted)
+        stats["pending_lookups"] = sum(1 for c in wanted if c not in known)
+    stats["windows_from_worker_show"] = 0
     for ctx, d in dispatches.items():
-        path = worktree_path(known.get(ctx))
+        info = known.get(ctx) or {}
+        path = worktree_path(info.get("worktree"))
         if path:
             d["worktree"], d["worktree_public"] = path, True
+        if apply_window(d, info.get("dispatched_at"), info.get("completed_at")):
+            stats["windows_from_worker_show"] += 1
     stats["worktrees_known"] = sum(1 for d in dispatches.values() if d["worktree"])
     return stats
 
 
+def apply_window(d, dispatched_at, completed_at):
+    """Widen a dispatch's window with `worker-show`'s times (design review, plan B):
+    start = min(link startedAt, dispatchedAt), end = max(settledAt, completedAt).
+    The link's startedAt is often later than the dispatch really began. Returns True if it changed."""
+    before = (d["start"], d["end"])
+    if isinstance(dispatched_at, int):
+        d["start"] = min(d["link_start"], dispatched_at)
+    ends = [e for e in (d["link_end"], completed_at) if isinstance(e, int)]
+    d["end"] = max(ends) if ends else None
+    return (d["start"], d["end"]) != before
+
+
+def close_windows(dispatches, live_states):
+    """A dispatch with no end time is "still open" only while its link says it is live. A stopped
+    or failed one without an end gets an empty window (counted), instead of running until now."""
+    no_end = 0
+    for d in dispatches.values():
+        if d["end"] is None and d.get("state") is not None and d.get("state") not in live_states:
+            d["end"] = d["start"]
+            no_end += 1
+    return no_end
+
+
 def _ro_connect(path):
-    uri = "file:" + path.replace("\\", "/").replace("?", "%3F").replace("#", "%23") + "?mode=ro"
-    if not uri.startswith("file:/"):
-        uri = "file:/" + uri[5:]
-    return sqlite3.connect(uri, uri=True, timeout=2)
+    """Read-only SQLite connection; the URI escapes % # ? and spaces in the path."""
+    uri = pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=DB_TIMEOUT)
+
+
+def _select(con, table, cols):
+    if table == "agent_session_records":
+        # Only the handle chain: the record also holds conversation names and the last turn.
+        try:
+            return con.execute("SELECT session_id, CASE WHEN json_valid(record_json) THEN "
+                               "json_extract(record_json, '$.providerHandleChain') ELSE record_json END "
+                               "FROM agent_session_records").fetchall()
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc) or "busy" in str(exc):
+                raise
+            # No JSON functions in this SQLite: read the column and pick the chain in Python.
+    return con.execute(f"SELECT {', '.join(cols)} FROM {table}").fetchall()
 
 
 def read_internal(folder):
     """Rows from Orca's internal databases (read-only). Each table is optional.
 
     Returns ({table: [row tuples]}, missing) where ``missing`` names every
-    database, table or column that could not be read."""
-    tables, missing, conns = {}, [], {}
-    try:
-        for table, (db, cols) in INTERNAL.items():
-            path = os.path.join(folder, db)
-            if db not in conns:
-                conns[db] = None
-                if os.path.isfile(path):
-                    try:
-                        conns[db] = _ro_connect(path)
-                    except sqlite3.Error:
-                        pass
-            con = conns[db]
-            if con is None:
-                missing.append(db)
-                continue
-            try:
+    database, table or column that could not be read. A locked or unreadable
+    database is given up on at once (one short wait), not once per table."""
+    tables, missing = {}, []
+    by_db = {}
+    for table, (db, cols) in INTERNAL.items():
+        by_db.setdefault(db, []).append((table, cols))
+    for db, wanted in by_db.items():
+        path = os.path.join(folder, db)
+        if not os.path.isfile(path):
+            missing.append(db)
+            continue
+        try:
+            con = _ro_connect(path)
+        except sqlite3.Error:
+            missing.append(db)
+            continue
+        try:
+            for table, cols in wanted:
                 have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
                 if not have:
                     missing.append(f"{db}:{table}")
@@ -517,28 +657,43 @@ def read_internal(folder):
                 if gone:
                     missing += [f"{db}:{table}.{c}" for c in gone]
                     continue
-                tables[table] = con.execute(f"SELECT {', '.join(cols)} FROM {table}").fetchall()
-            except sqlite3.Error:
-                missing.append(f"{db}:{table}")
-    finally:
-        for con in conns.values():
-            if con is not None:
-                con.close()
+                tables[table] = _select(con, table, cols)
+        except sqlite3.Error:
+            # Locked, corrupt or not a database: drop what this file gave and move on.
+            for table, _cols in wanted:
+                tables.pop(table, None)
+            missing.append(db)
+        finally:
+            con.close()
     return tables, sorted(set(missing))
+
+
+def _chain(raw):
+    """The providerHandleChain list from a record (or from the chain itself), or None if the shape is unknown."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = bytes(raw).decode("utf-8", "replace")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    if isinstance(raw, dict):
+        raw = raw.get("providerHandleChain")
+    return raw if isinstance(raw, list) else None
 
 
 def merge_internal(dispatches, tables, horizon):
     """Add what the internal tables know: Orca session -> agent sessions, worktrees, older dispatches.
 
-    Returns (dispatches added, every agent session id Orca knows an owner for)."""
+    Returns (dispatches added, every agent session id Orca knows an owner for, schema problems).
+    A table whose rows no longer have the expected JSON or time shape is a schema problem: its
+    data is not used and the public path stands alone."""
+    problems = []
     agent_sessions = {}
-    for session_id, raw in tables.get("agent_session_records", []):
-        try:
-            rec = json.loads(raw) if isinstance(raw, str) else {}
-        except ValueError:
-            continue
+    records = tables.get("agent_session_records", [])
+    for session_id, raw in records:
         ids = set()
-        for link in (rec.get("providerHandleChain") or []) if isinstance(rec, dict) else []:
+        for link in _chain(raw) or []:
             handle = link.get("handle") if isinstance(link, dict) else None
             if isinstance(handle, dict):
                 for k in ("sessionId", "nativeId"):
@@ -546,18 +701,29 @@ def merge_internal(dispatches, tables, horizon):
                         ids.add(handle[k])
         if ids:
             agent_sessions[session_id] = ids
+    if records and not agent_sessions:
+        problems.append("agent-session-domain.db:agent_session_records.record_json.providerHandleChain")
+    contexts = tables.get("dispatch_contexts", [])
+    if contexts and not any(any_ms(start) is not None for _c, start, _e, _o in contexts):
+        problems.append("orchestration.db:dispatch_contexts.dispatched_at")
+        contexts = []
     bot_of = {ctx: bot for bot, ctx in tables.get("bot_work", [])}
     item_of = {ref: uid for uid, kind, ref in tables.get("item_links", []) if kind == "dispatch"}
     worktree_of = {ctx: worktree_path(wt) for ctx, wt in tables.get("worker_dispatches", [])}
+    if tables.get("worker_dispatches") and not any(worktree_of.values()):
+        problems.append("orchestration.db:worker_dispatches.worktree_id")
+        worktree_of = {}
     added = 0
-    for ctx, start, end, orca_session in tables.get("dispatch_contexts", []):
+    for ctx, start, end, orca_session in contexts:
         start, end = any_ms(start), any_ms(end)
         d = dispatches.get(ctx)
         if d is None:
             bot = bot_of.get(ctx)
             if start is None or bot is None or (end is not None and end < horizon):
                 continue
-            d = dispatches[ctx] = {"bot": bot, "item": item_of.get(ctx), "start": start, "end": end, "public": False,
+            d = dispatches[ctx] = {"bot": bot, "item": item_of.get(ctx), "start": start, "end": end,
+                                   # No live state is known: without an end it is closed, not open forever.
+                                   "link_start": start, "link_end": end, "state": "internal", "public": False,
                                    "worktree": None, "worktree_public": False, "sessions": set()}
             added += 1
         d["sessions"] |= agent_sessions.get(orca_session, set())
@@ -566,7 +732,7 @@ def merge_internal(dispatches, tables, horizon):
         if d is not None and path and not d["worktree"]:
             d["worktree"] = path
     owned = set().union(*agent_sessions.values()) if agent_sessions else set()
-    return added, owned
+    return added, owned, problems
 
 
 # ---------------------------------------------------------------- attribution and cost
@@ -583,7 +749,13 @@ def attribute(messages, dispatches, now, owned=frozenset()):
     """Each message -> (dispatch id, "public" / "experimental"), or (None, reason) with reason
     "outside_window" (its session or folder belongs to dispatches, but its time is in none of
     their windows), "not_a_dispatch" (no dispatch knows its session or folder, e.g. your own
-    chats) or "ambiguous" (it falls in more than one window).
+    chats) or "ambiguous" (it falls in more than one window and nothing tells them apart).
+
+    Windows are half-open, [start, end): a message exactly on the boundary of two adjacent
+    windows belongs to the later one. An open window (still running) ends at ``now``, inclusive.
+
+    Overlapping windows are told apart by session where one is known: first by the internal
+    session chain, then by sessions whose other messages fell into exactly one of the candidates.
 
     ``owned`` (internal source only): agent sessions Orca knows the owner of. A message from
     such a session is not given to a dispatch for running in its folder when that dispatch's
@@ -604,9 +776,15 @@ def attribute(messages, dispatches, now, owned=frozenset()):
 
     def inside(ctx, ts):
         d = dispatches[ctx]
-        return d["start"] <= ts <= (d["end"] if d["end"] is not None else now)
+        if d["end"] is None:
+            return d["start"] <= ts <= now
+        return d["start"] <= ts < d["end"]
 
-    out = {}
+    def source(ctx, by_w):
+        d = dispatches[ctx]
+        return "public" if ctx in by_w and d["public"] and d["worktree_public"] else "experimental"
+
+    out, undecided = {}, {}
     for key, msg in messages.items():
         ts = msg["ts"]
         known_s = [c for s in msg["sessions"] for c in by_session.get(s, ())]
@@ -617,20 +795,35 @@ def attribute(messages, dispatches, now, owned=frozenset()):
             # Drop folder matches whose dispatch has known sessions that are not this one:
             # another Orca session's work in a shared folder. Unknown sessions keep the folder rule.
             by_w = {c for c in by_w if not dispatches[c]["sessions"] or msg["sessions"] & dispatches[c]["sessions"]}
+        if len(by_s) > 1 and len(by_s & by_w) == 1:
+            by_s = by_s & by_w
         if len(by_s) == 1:
             ctx = next(iter(by_s))
-            d = dispatches[ctx]
-            out[key] = (ctx, "public" if ctx in by_w and d["public"] and d["worktree_public"] else "experimental")
+            out[key] = (ctx, source(ctx, by_w))
         elif len(by_s) > 1:
-            out[key] = (None, "ambiguous")
+            out[key], undecided[key] = (None, "ambiguous"), (by_s, by_w)
         elif len(by_w) == 1:
             ctx = next(iter(by_w))
-            d = dispatches[ctx]
-            out[key] = (ctx, "public" if d["public"] and d["worktree_public"] else "experimental")
+            out[key] = (ctx, source(ctx, by_w))
         elif len(by_w) > 1:
-            out[key] = (None, "ambiguous")
+            out[key], undecided[key] = (None, "ambiguous"), (by_w, by_w)
         else:
             out[key] = (None, "outside_window" if known_s or known_w else "not_a_dispatch")
+    if undecided:
+        # A session's other, unambiguous messages say which dispatch it works for.
+        works_for = {}
+        for key, (ctx, _how) in out.items():
+            if ctx is not None:
+                for sid in messages[key]["sessions"]:
+                    works_for.setdefault(sid, set()).add(ctx)
+        for key, (cands, by_w) in undecided.items():
+            mine = set()
+            for sid in messages[key]["sessions"]:
+                mine |= works_for.get(sid, set())
+            pick = cands & mine
+            if len(pick) == 1:
+                ctx = next(iter(pick))
+                out[key] = (ctx, source(ctx, by_w))
     return out
 
 
@@ -640,8 +833,11 @@ def price_entry(prices, model, variant):
     entry = models.get(model) if isinstance(models, dict) and isinstance(model, str) else None
     if not isinstance(entry, dict):
         return None
-    variants = entry.get("variants")
-    if variant and isinstance(variants, dict) and isinstance(variants.get(variant), dict):
+    if variant:
+        # Fast mode or a non-standard tier needs its own row: guessing the base price would hide the gap.
+        variants = entry.get("variants")
+        if not isinstance(variants, dict) or not isinstance(variants.get(variant), dict):
+            return None
         entry = {**entry, **variants[variant]}
     return entry
 
@@ -680,7 +876,7 @@ def _add(agg, msg, cost, source=None):
     if cost is None:
         agg["unpriced_tokens"] += n
         agg["unpriced_messages"] += 1
-        name = msg["model"] or "unknown"
+        name = (msg["model"] or "unknown") + (f" ({msg['variant']})" if msg.get("variant") else "")
         if name not in agg["unpriced_models"]:
             agg["unpriced_models"].append(name)
     else:
@@ -700,7 +896,7 @@ def _pct(part, whole):
     return round(100.0 * part / whole, 1) if whole else None
 
 
-def summarize(messages, assigned, dispatches, prices, start, end, days):
+def summarize(messages, assigned, dispatches, prices, start, end, days, gaps=()):
     total, attributed, unattributed = _blank(), _blank(), _blank()
     reasons = {"outside_window": 0, "not_a_dispatch": 0, "ambiguous": 0}
     bots, items, per_dispatch = {}, {}, {}
@@ -731,6 +927,8 @@ def summarize(messages, assigned, dispatches, prices, start, end, days):
     att = attributed["total_tokens"]
     return {
         "days": days, "start": start, "end": end,
+        # Why this period's coverage is structurally short (see build); empty when none is known.
+        "gaps": list(gaps), "complete": not gaps,
         "total": _finish(total), "attributed": _finish(attributed), "unattributed": unattributed,
         "coverage": {"total_tokens": total["total_tokens"], "attributed_tokens": att,
                      "pct": _pct(att, total["total_tokens"]),
@@ -770,11 +968,32 @@ def _number(value, default, low=0):
     return max(low, value)
 
 
+def _enabled(cfg):
+    """The kill switch fails closed: only ``"usage": {"enabled": true}`` reads anything.
+
+    Returns (on, problem): ``problem`` names a setting that was not understood (read as off)."""
+    ucfg = cfg.get("usage")
+    if not isinstance(ucfg, dict):
+        return False, "usage must be an object"
+    value = ucfg.get("enabled")
+    if value is True:
+        return True, None
+    if value is False:
+        return False, None
+    return False, "usage.enabled must be true or false"
+
+
+GAP_OLD_DISPATCHES = "older_dispatches_not_listed"
+GAP_NOTES = {GAP_OLD_DISPATCHES: "the public Orca CLI lists closed tasks only for the last {days} days, "
+                                 "so older dispatches (and their tokens) cannot be tied to a bot"}
+
+
 def build(snap, cfg, now=None, run=None):
     """The usage model for one snapshot. Never writes to Orca; reads logs and Orca read-only."""
-    ucfg = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
-    if not ucfg.get("enabled", True):
-        return off()
+    on, problem = _enabled(cfg)
+    if not on:
+        return dict(off(), setting_error=problem) if problem else off()
+    ucfg = cfg["usage"]
     now = int(now or snap.get("now") or time.time() * 1000)
     periods = _periods(ucfg)
     horizon = now - max(periods) * DAY_MS
@@ -787,38 +1006,54 @@ def build(snap, cfg, now=None, run=None):
     if run is None:
         from .source import _runner
         run = _runner(orca_command(cfg))
-    known_before = dict(cache.get("workers") or {})
-    cli = lookup_worktrees(dispatches, cache, run, int(_number(ucfg.get("cli_lookups_per_build"), 24)), horizon)
-    if cache.get("workers") != known_before:
+    known_before = json.dumps(cache.get("workers"), sort_keys=True)
+    cli = lookup_workers(dispatches, cache, run, int(_number(ucfg.get("cli_lookups_per_build"), 24)), horizon, now)
+    if json.dumps(cache.get("workers"), sort_keys=True) != known_before:
         cache["changed"] = True
     cli["no_window"] = no_window
 
-    internal = {"kind": "experimental", "status": "off", "missing": [], "dispatches_added": 0}
+    internal = {"kind": "experimental", "status": "off", "missing": [], "schema_changed": [], "dispatches_added": 0}
     owned = frozenset()
-    if ucfg.get("orca_internal"):
+    if ucfg.get("orca_internal") is True:
         tables, missing = read_internal(orca_data_dir(ucfg.get("orca_data_dir")))
-        internal["missing"] = missing
-        internal["status"] = "unavailable" if not tables else "partial" if missing else "ok"
-        internal["dispatches_added"], owned = merge_internal(dispatches, tables, horizon)
+        added, owned, problems = merge_internal(dispatches, tables, horizon)
+        internal.update(missing=missing, schema_changed=problems, dispatches_added=added)
+        internal["status"] = ("unavailable" if not tables else "schema_changed" if problems
+                              else "partial" if missing else "ok")
+    cli["closed_without_end"] = close_windows(dispatches, set(cfg.get("live_dispatch_states") or ()))
     if cache.pop("changed", False) or (cache_file and not os.path.exists(cache_file)):
         _save_cache(cache_file, cache)
 
     assigned = attribute(messages, dispatches, now, owned)
     prices = cfg.get("prices")
+    # The public task list reaches back only CLOSED_ITEM_DAYS; a longer period has dispatches
+    # nobody lists unless the internal dispatch table was read.
+    from .source import CLOSED_ITEM_DAYS
+    internal_dispatches = internal["status"] in ("ok", "partial") and "dispatch_contexts" in tables \
+        and "bot_work" in tables if ucfg.get("orca_internal") is True else False
+
+    def gaps(days):
+        if days > CLOSED_ITEM_DAYS and not internal_dispatches:
+            return [{"code": GAP_OLD_DISPATCHES, "note": GAP_NOTES[GAP_OLD_DISPATCHES].format(days=CLOSED_ITEM_DAYS),
+                     "listed_since": now - CLOSED_ITEM_DAYS * DAY_MS}]
+        return []
+
     out = {
         "status": "ok",
         "estimate": True,
         "basis": "api_price_estimate",
         "now": now,
         "prices": prices_info(prices, now),
-        "periods": {f"{d}d": summarize(messages, assigned, dispatches, prices, now - d * DAY_MS, now, d)
+        "periods": {f"{d}d": summarize(messages, assigned, dispatches, prices, now - d * DAY_MS, now, d, gaps(d))
                     for d in periods},
         "sources": {"claude_logs": log_stats["claude"], "codex_logs": log_stats["codex"],
                     "orca_cli": cli, "orca_internal": internal},
         "internal_source": internal["status"],
     }
-    out["complete"] = not (log_stats["claude"]["pending"] or log_stats["codex"]["pending"]
-                           or log_stats["claude"]["stale"] or log_stats["codex"]["stale"] or cli["pending_lookups"])
+    out["reading_complete"] = not any(log_stats[k][f] for k in ("claude", "codex")
+                                      for f in ("pending", "stale", "unreadable")) and not cli["pending_lookups"]
+    # Complete only when everything was read and no period has a known structural gap.
+    out["complete"] = out["reading_complete"] and all(p["complete"] for p in out["periods"].values())
     return out
 
 

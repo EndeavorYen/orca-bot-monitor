@@ -32,6 +32,9 @@ HOUR_MS = 3600 * 1000
 DAY_MS = 24 * HOUR_MS
 PAGE = 100  # the CLI caps one page at 100 rows
 OPEN_STATUSES = ("needs_you", "in_progress", "waiting", "planned")
+# Closed (done and canceled) items are listed only this far back. The usage
+# reader uses it to say which periods the public data cannot fully cover.
+CLOSED_ITEM_DAYS = 15
 
 DEMO_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "demo", "snapshot.json")
 
@@ -72,7 +75,7 @@ def _items_for(run, bot_name, now):
     items = {i["uid"]: i for i in _paged(run, ["bot", "item", "list", "--bot", bot_name], "items")}
     # Closed items (done and canceled): only the recent ones are needed
     # (14-day trend and per-bot history).
-    horizon = now - 15 * DAY_MS
+    horizon = now - CLOSED_ITEM_DAYS * DAY_MS
     recent = _paged(
         run, ["bot", "item", "list", "--bot", bot_name, "--all"], "items",
         stop=lambda rows: min((r.get("lastActivityAt") or 0) for r in rows) < horizon,
