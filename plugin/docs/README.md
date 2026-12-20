@@ -1,0 +1,32 @@
+# Panel and status bar before and after the UX pass
+
+All images are captured in Orca with `orca plugin shot` from the dev-loaded plugin and show demo
+data only (`monitor.py --demo`, or the demo inbox with one link or no cards). Widths: 280 px (narrow)
+and the real sidebar width (349 px; the "480" ones were taken while the sidebar was wider). Only
+the light theme: `plugin shot --theme dark` does nothing while Orca's window is visible ("capturing
+in the current theme so the app is not repainted"). The panel uses Orca components only, so dark
+follows Orca's theme without its own colours.
+
+## Problems found (before) and what changed (after)
+
+The review takes the view of an impatient user with the 5-second rule: within 5 seconds, can you tell
+whether anything needs you, and which item comes first?
+
+| # | Sev | Problem (before) | Image | After |
+| --- | --- | --- | --- | --- |
+| 1 | 3 | The first open sometimes stayed on grey skeleton bars with no words, and Refresh was greyed out. It looks broken. (Cause: the panel waited for `settings.get` before it read the inbox.) | `before-loading-stuck-280.png` | It reads at once. Loading is a spinner plus "Reading the monitor…" and how long real data takes. `after-loading-en-280.png` |
+| 2 | 3 | Nothing says urgent: the answer is plain black text, and the most coloured thing on screen is the orange "Demo data" badge. | `before-inbox-zh-TW-280.png`, `before-inbox-en-349.png` | The answer sits in a red (danger) box. The demo note moved to the footer in a neutral badge. `after-inbox-zh-TW-280.png` |
+| 3 | 3 | Which item comes first is not clear. All cards look the same, and the card title is the *kind* ("You decided, bot has not moved"), not the task. | same | The first card has a red frame, a red kind badge and "Start here". Every card leads with its task in bold and shows the age on the right. |
+| 4 | 3 | The action is buried: a tiny muted "Nudge · Paste into a terminal:" at the bottom of each card. | same | Each card has a clear action line: "Nudge: run this in a terminal" and a block of command text. One note under the cards says honestly that the panel cannot copy or run the command for you. |
+| 5 | 2 | A link card's button said only "催一下" (Nudge) with an external-link icon. It did not say that it opens a link. | `before-link-zh-TW-480.png` | The button now says "Nudge: open link" / "催一下：打開連結" and has a tooltip. It opens the link with `shell.openExternal` (tested). `after-link-en-wide.png` |
+| 6 | 3 | The error state showed the raw "spawn python ENOENT" with no next step. | `before-error-zh-TW-280.png` | The error names the cause and the setting to fix ("Python was not found. Set "Python command" in Settings → Plugins → Bot Monitor Inbox"). It covers python, monitor.py, the orca CLI and timeouts, keeps the raw error under Details, and has a "Try again" button. `after-error-zh-TW-280.png`, `after-error-en-280.png` |
+| 7 | 2 | The empty state was a bare heading over a blank panel. | `before-empty-en-480.png` | Orca's EmptyState with a check icon. `after-empty-zh-TW-280.png`, `after-empty-en-wide.png` |
+| 8 | 2 | Mixed languages: "Updated 2 秒前" in an English panel (RelativeTime follows Orca's locale, not the plugin setting), and the Refresh label stayed Chinese after the setting changed to English. | `before-empty-en-480.png` | "Updated 02:13" is a plain clock time; all the panel's own words come from one table in the chosen language. |
+| 9 | 2 | Status bar: a bare "🔔 3" gives no sense of how long things have waited. An error showed "⚠ !". The tooltip was only the answer sentence. | `before-statusbar-demo.png`, `before-statusbar-error.png` | Now "🔔 3 · 6 days". It is red when the oldest wait is over a day, yellow when it is under, and "✓ 0" in neutral when nothing needs you. An error shows "⚠ Monitor error" with the fix in the tooltip. The tooltip gives the answer, the oldest wait, the first item and "Click to refresh". `after-statusbar-demo.png`, `after-statusbar-empty.png`, `after-statusbar-error.png` |
+| 10 | 1 | The Refresh button sat at the top in the most valuable spot. | all before | Refresh is a small icon button in the footer, and turns into a spinner while reading. |
+
+## Still missing compared with the web inbox
+
+- "Keep an eye on (N)", "Done today (N)" and "Team" appear only as counts in the answer's second line. `monitor.py --json` does not carry those lists yet.
+- There is no link to the full page: the plugin does not know where the HTML page or the `--serve` address is.
+- One-click copy: components panels have no clipboard API.

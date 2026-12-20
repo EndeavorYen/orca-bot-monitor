@@ -16,9 +16,10 @@ test('reads monitor.py --demo --json and updates the status bar', async () => {
   assert.equal(r.inbox.text['zh-TW'].answer, '有 3 件事要你處理')
   const updates = host.callsOf('statusBar.update') as { text: string; tone: string; tooltip: string }[]
   const lastUpdate = updates[updates.length - 1]
-  assert.equal(lastUpdate.text, '3')
+  // Count plus the oldest wait; red because the oldest waited over a day.
+  assert.equal(lastUpdate.text, '3 · 6 天')
   assert.equal(lastUpdate.tone, 'danger')
-  assert.equal(lastUpdate.tooltip, '有 3 件事要你處理（示範資料）')
+  assert.equal(lastUpdate.tooltip, '有 3 件事要你處理, 最久等了 6 天 (示範資料). 第一件：工作 153 · Switch image CDN. 點一下重新整理。')
   // A second read inside the TTL reuses the answer: no new process, no new status update.
   const before = updates.length
   await worker.request('inbox.get', {})
@@ -33,8 +34,8 @@ test('a missing python shows an error, not a crash', async () => {
   const r = (await worker.request('inbox.get', { force: true })) as InboxResult
   assert.equal(r.ok, false)
   const updates = host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
-  assert.equal(updates[updates.length - 1].text, '!')
-  assert.equal(updates[updates.length - 1].tooltip, 'Bot Monitor: could not read the monitor')
+  assert.equal(updates[updates.length - 1].text, 'Monitor error')
+  assert.match(updates[updates.length - 1].tooltip, /Python was not found\. Set "Python command"/)
   await worker.deactivate()
 })
 
@@ -60,5 +61,23 @@ test('statusFor: zero is calm', () => {
       text: { en: { answer: 'Nothing needs you', sub: '', cards: [] }, 'zh-TW': { answer: '沒有要你處理的事', sub: '', cards: [] } }
     }
   }
-  assert.deepEqual(main.statusFor(r, 'en'), { id: 'count', text: '0', icon: 'bell', tone: 'success', tooltip: 'Nothing needs you' })
+  assert.deepEqual(main.statusFor(r, 'en'), { id: 'count', text: '0', icon: 'check', tone: 'neutral', tooltip: 'Nothing needs you. ' })
+})
+
+test('statusFor: a fresh wait is a warning, not red', () => {
+  const H = 3_600_000
+  const card = { kind: 'needs_you', verb: 'answer', bot: 'Vega', target: null, since: 10 * H, link: null, command: null } as const
+  const cardText = { kind_label: 'Question for you', ago: '2 h ago', ref: 'task 1', title: '', reason: '', verb: 'Answer' }
+  const r: InboxResult = {
+    ok: true,
+    demo: false,
+    fetchedAt: 0,
+    inbox: {
+      schema: 1, now: 12 * H, count: 1, watch: 0, redacted: false, cards: [card],
+      text: { en: { answer: '1 thing needs you', sub: '', cards: [cardText] }, 'zh-TW': { answer: '有 1 件事要你處理', sub: '', cards: [cardText] } }
+    }
+  }
+  const s = main.statusFor(r, 'en')
+  assert.equal(s.text, '1 · 2 h')
+  assert.equal(s.tone, 'warning')
 })

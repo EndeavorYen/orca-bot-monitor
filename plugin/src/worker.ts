@@ -5,17 +5,13 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Inbox, InboxResult, Lang } from './protocol'
+import { errorHint, fill, shortWait, UI } from './text'
 
 /** A panel read within this many ms reuses the last answer (monitor.py --serve uses 30 s). */
 export const TTL_MS = 30_000
 /** Real mode makes several `orca bot` calls; give it time, but never hang forever. */
 const RUN_TIMEOUT_MS = 90_000
 const STATUS_ID = 'count'
-
-const TOOLTIP = {
-  en: { error: 'Bot Monitor: could not read the monitor', demo: ' (demo data)' },
-  'zh-TW': { error: 'Bot Monitor：讀不到 monitor', demo: '（示範資料）' }
-} as const
 
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -43,7 +39,10 @@ export function runMonitor(python: string, dir: string, demo: boolean): Promise<
           resolve({ ok: true, inbox: parsed.inbox, fetchedAt, demo })
           return
         }
-        const why = parsed?.error || String(stderr).trim().split('\n').pop() || err?.message || 'no output'
+        const killed = Boolean(err && (err as { killed?: boolean }).killed)
+        const why = killed
+          ? `timed out after ${RUN_TIMEOUT_MS / 1000} s`
+          : parsed?.error || String(stderr).trim().split('\n').pop() || err?.message || 'no output'
         resolve({ ok: false, error: why.slice(0, 500), fetchedAt })
       }
     )
@@ -54,18 +53,34 @@ export function pickLang(setting: unknown, fallback: Lang): Lang {
   return setting === 'en' || setting === 'zh-TW' ? setting : fallback
 }
 
+/** Count plus the oldest wait at a glance; the tone says how urgent; the tooltip says what first. */
 export function statusFor(result: InboxResult, lang: Lang) {
+  const t = UI[lang]
   if (!result.ok) {
-    return { id: STATUS_ID, text: '!', icon: 'warning' as const, tone: 'warning' as const, tooltip: TOOLTIP[lang].error }
+    return {
+      id: STATUS_ID,
+      text: t.statusError,
+      icon: 'warning' as const,
+      tone: 'warning' as const,
+      tooltip: `${t.errorTitle}. ${errorHint(result.error, lang)} ${t.statusTip}`
+    }
   }
   const { inbox } = result
-  const tip = inbox.text[lang].answer + (result.demo ? TOOLTIP[lang].demo : '')
+  const text = inbox.text[lang]
+  const demo = result.demo ? ` (${t.demo})` : ''
+  if (inbox.count === 0) {
+    return { id: STATUS_ID, text: '0', icon: 'check' as const, tone: 'neutral' as const, tooltip: `${text.answer}. ${text.sub}${demo}` }
+  }
+  const waited = inbox.now - inbox.cards[0].since
+  const age = shortWait(waited, lang)
+  const first = text.cards[0]
+  const work = first.title ? `${first.ref} · ${first.title}` : first.ref
   return {
     id: STATUS_ID,
-    text: String(inbox.count),
+    text: `${inbox.count} · ${age}`,
     icon: 'bell' as const,
-    tone: inbox.count > 0 ? ('danger' as const) : ('success' as const),
-    tooltip: tip
+    tone: waited >= 24 * 3_600_000 ? ('danger' as const) : ('warning' as const),
+    tooltip: `${text.answer}, ${fill(t.oldest, { age })}${demo}. ${fill(t.first, { work })}. ${t.statusTip}`
   }
 }
 
