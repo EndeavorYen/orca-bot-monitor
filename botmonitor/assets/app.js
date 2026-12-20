@@ -8,6 +8,7 @@
     } catch (err) { return null; }
   }
   function each(sel, fn, scope) { Array.prototype.forEach.call((scope || document).querySelectorAll(sel), fn); }
+  function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"); }
 
   // Views. The inbox is the page; History (#history, the footer link) and
   // Office (?view=office, an easter egg) replace it until "back" is used.
@@ -20,7 +21,12 @@
     hideTip();
   }
   var hash = hashParts();
-  window.addEventListener("hashchange", function () { view(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", function () {
+    view();
+    var name = botFromHash();
+    if (name) { if (!showPanel(name, null)) closePanel(false); } else { closePanel(false); }
+    if (!name) window.scrollTo(0, 0);
+  });
 
   // Timeline range: 24h or 7d, remembered too.
   var panel = document.getElementById("panel-timeline");
@@ -109,64 +115,188 @@
       if (done) ok(); else fail(new Error("copy"));
     });
   }
+  // The note after a copy. A success is a toast at the bottom of the window (the top when its card is down there):
+  // it covers nothing of the card, pushes nothing, and lets clicks through. A failure stays on its card, in the
+  // flow, so the command in it can be selected and the button can be tried again.
+  function placeNote(note) {
+    var card = note.closest(".act-card");
+    note.classList.remove("top");
+    if (!card || note.classList.contains("bad")) return;
+    var n = note.getBoundingClientRect(), c = card.getBoundingClientRect();
+    if (n.top < c.bottom && n.bottom > c.top) note.classList.add("top");
+  }
+  function showNote(note, text, good) {
+    note.textContent = text;
+    note.classList.toggle("bad", !good);
+    note.hidden = false;
+    placeNote(note);
+    clearTimeout(note._t);
+    if (good) note._t = setTimeout(function () { note.hidden = true; }, 6000);
+  }
   function copied(btn, good) {
     var card = btn.closest(".act-card");
     var note = card && card.querySelector(".copied");
-    if (!note) return;
-    note.textContent = btn.getAttribute(good ? "data-copied" : "data-copy-failed");
-    note.classList.toggle("bad", !good);
-    note.hidden = false;
-    clearTimeout(note._t);
-    if (good) note._t = setTimeout(function () { note.hidden = true; }, 6000);
+    if (note) showNote(note, btn.getAttribute(good ? "data-copied" : "data-copy-failed"), good);
   }
   function hideNotes(except) {
     each(".act-card .copied:not([hidden])", function (n) { if (n !== except) { clearTimeout(n._t); n.hidden = true; } });
   }
+  function inNote(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    return !!(el && el.closest && el.closest(".copied"));
+  }
+  function selectingNote() {
+    var sel = window.getSelection && window.getSelection();
+    return !!(sel && !sel.isCollapsed && (inNote(sel.anchorNode) || inNote(sel.focusNode)));
+  }
+  var placing = false;
+  function replaceNotes() {
+    if (placing) return;
+    placing = true;
+    requestAnimationFrame(function () { placing = false; each(".act-card .copied:not([hidden])", placeNote); });
+  }
+  window.addEventListener("resize", replaceNotes);
 
-  // Static files: how long ago the page was made, from the time written into it.
+  // Static files: how long ago the page was made, from the time written into it. One rounded unit, the same
+  // rule as render.human_span. A page over a day old says so as a warning.
   var made = document.querySelector("p.made[data-at]");
+  var spans = null;
+  if (made) { try { spans = JSON.parse(made.getAttribute("data-spans")); } catch (err) { spans = null; } }
+  function round(x) { return Math.floor(x + 0.5); }
+  function unit(key, n) { return spans[key][n === 1 ? 0 : 1].replace("{n}", n); }
+  function humanSpan(h) {
+    h = Math.max(0, h);
+    if (h < 1) return unit("min", Math.max(1, round(h * 60)));
+    if (h < 48) return unit("hour", round(h));
+    var d = h / 24;
+    if (d < 60) return unit("day", round(d));
+    if (d < 730) return unit("month", round(d / 30.4375));
+    return unit("year", round(d / 365.25));
+  }
   function madeAgo() {
-    if (!made) return;
+    if (!made || !spans) return;
     var h = Math.max(0, (Date.now() - +made.getAttribute("data-at")) / 3600000);
-    var ago = h < 1 ? fill(made.dataset.agoMin, Math.round(h * 60))
-      : h < 48 ? fill(made.dataset.agoH, h.toFixed(1)) : fill(made.dataset.agoD, (h / 24).toFixed(1));
-    made.textContent = made.dataset.madeAgo.replace("{ago}", ago);
+    var ago = made.dataset.agoFmt.replace("{span}", humanSpan(h));
+    var old = h >= 24;
+    made.textContent = (old ? made.dataset.madeOld : made.dataset.madeAgo).replace("{ago}", ago);
+    made.classList.toggle("old", old);
     made.hidden = false;
   }
-  function fill(s, n) { return String(s).replace("{n}", n); }
   madeAgo();
   if (made) setInterval(madeAgo, 30000);
 
+  // The bot panel: one click from the team or a spinning row. #bot=<name> opens it directly; Esc closes it and
+  // the focus goes back to the button that opened it. Every bot's panel is already in the page (hidden).
+  var panelState = null;  // {name, opener}: kept in the script, because a live refresh replaces the panels
+  function botFromHash() {
+    var m = /(?:^|&)bot=([^&]*)/.exec((location.hash || "").replace(/^#/, ""));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (err) { return null; }
+  }
+  function panelFor(name) {
+    var found = null, low = String(name).toLowerCase();
+    each(".botpanel", function (p) { if (!found && p.getAttribute("data-panel-for") === name) found = p; });
+    each(".botpanel", function (p) { if (!found && p.getAttribute("data-panel-for").toLowerCase() === low) found = p; });
+    return found;
+  }
+  function openerFor(name, from) {
+    var where = from && from.closest && from.closest("#sec-spin") ? "#sec-spin" : "#sec-team";
+    return where + ' [data-bot="' + esc(name) + '"]';
+  }
+  function setHash(value) {
+    try { history.replaceState(null, "", value ? "#bot=" + encodeURIComponent(value) : location.pathname + location.search); } catch (err) { /* file:// quirks */ }
+  }
+  // While the panel is open the page behind it cannot be reached (keyboard or screen reader).
+  function setInert(on) {
+    each("header.top, #live, #inbox > :not(.botpanel):not([data-scrim])", function (n) { n.inert = on; });
+  }
+  function showPanel(name, from, quiet) {
+    var p = panelFor(name);
+    if (!p) return false;
+    each(".botpanel", function (x) { x.hidden = x !== p; });
+    var scrim = document.querySelector("[data-scrim]");
+    if (scrim) scrim.hidden = false;
+    setInert(true);
+    var real = p.getAttribute("data-panel-for");
+    var same = quiet && panelState && panelState.name === real;  // a live refresh re-shows the same panel
+    panelState = { name: real, opener: same ? panelState.opener : openerFor(real, from) };
+    hideTip();
+    hideNotes(null);
+    if (!quiet) { setHash(real); p.querySelector("[data-bp-close]").focus({ preventScroll: true }); }
+    return true;
+  }
+  function closePanel(restoreFocus) {
+    var st = panelState;
+    if (!st) return;
+    panelState = null;
+    each(".botpanel", function (x) { x.hidden = true; });
+    var scrim = document.querySelector("[data-scrim]");
+    if (scrim) scrim.hidden = true;
+    setInert(false);
+    if (botFromHash() !== null) setHash(null);
+    if (restoreFocus) {
+      var back = document.querySelector(st.opener) || document.querySelector('#sec-team [data-bot="' + esc(st.name) + '"]');
+      if (back) back.focus();
+    }
+  }
+  function trapTab(ev) {
+    var p = document.querySelector(".botpanel:not([hidden])");
+    if (!p) return;
+    var items = [];
+    each('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])', function (n) { if (n.offsetParent !== null) items.push(n); }, p);
+    var first = items[0], last = items[items.length - 1], at = document.activeElement;
+    if (!items.length) { ev.preventDefault(); p.focus(); return; }
+    if (!p.contains(at)) { ev.preventDefault(); first.focus(); return; }
+    if (ev.shiftKey && (at === first || at === p)) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && at === last) { ev.preventDefault(); first.focus(); }
+  }
+
   // Office desks: tap toggles the card (hover and focus work through CSS).
   document.addEventListener("click", function (ev) {
-    var btn = ev.target.closest ? ev.target.closest("button[data-copy]") : null;
+    var target = ev.target;
+    // Reading or selecting a note keeps it; it goes away on Esc, on the next copy, or with a click elsewhere.
+    if (target.closest && target.closest(".copied")) return;
+    var opener = target.closest ? target.closest("button[data-bot]") : null;
+    if (opener) { showPanel(opener.getAttribute("data-bot"), opener); return; }
+    if (panelState && target.closest && (target.closest("[data-bp-close]") || target.hasAttribute("data-scrim"))) {
+      closePanel(true);
+      return;
+    }
+    var btn = target.closest ? target.closest("button[data-copy]") : null;
     var keep = btn ? btn.closest(".act-card").querySelector(".copied") : null;
-    hideNotes(keep);
+    if (btn || !selectingNote()) hideNotes(keep);  // text selected in a note: a click elsewhere leaves it alone
     if (btn) {
       copyText(btn.getAttribute("data-copy")).then(function () { copied(btn, true); }, function () { copied(btn, false); });
       return;
     }
-    var m = mark(ev.target);
+    var m = mark(target);
     if (m) {
       if (pinned === m) { hideTip(); } else { place(m); pinned = m; }
       return;
     }
     hideTip();
-    var desk = ev.target.closest ? ev.target.closest(".desk") : null;
+    var desk = target.closest ? target.closest(".desk") : null;
     each(".desk.open", function (d) {
       if (d !== desk) d.classList.remove("open");
     });
     if (desk) desk.classList.toggle("open");
   });
   document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Tab" && panelState) { trapTab(ev); return; }
     if (ev.key === "Escape") {
+      if (panelState) { ev.preventDefault(); closePanel(true); return; }
       hideTip();
       hideNotes(null);
       each(".desk.open", function (d) { d.classList.remove("open"); });
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     }
   });
-  window.addEventListener("scroll", function () { if (!pinned) tip.hidden = true; }, { passive: true });
+  window.addEventListener("scroll", function () { if (!pinned) tip.hidden = true; replaceNotes(); }, { passive: true });
+  // A link to a bot (#bot=Orion) opens its panel when the page loads.
+  (function () {
+    var name = botFromHash();
+    if (name) showPanel(name, null);
+  })();
 
   // Live mode (monitor.py --serve): fetch new data while the page is visible and
   // swap the content in place. The server decides how often Orca is actually read.
@@ -213,9 +343,16 @@
 
   // Across a swap keep: open folds (by id; other <details> and desk cards by
   // position), the "Copied" note of each card, and the keyboard focus.
-  function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"); }
   function keyOf(el) {
     if (!el || el === document.body) return null;
+    // The button of a card is found by its card (two cards may link to the same page).
+    var card = el.matches(".act-card .go") && el.closest(".act-card");
+    if (card && card.getAttribute("data-card")) return '.act-card[data-card="' + esc(card.getAttribute("data-card")) + '"] .go';
+    if (el.matches("[data-bp-close]")) return ".botpanel:not([hidden]) [data-bp-close]";
+    if (el.matches(".botpanel")) return ".botpanel:not([hidden])";
+    if (el.matches("button[data-bot]")) {
+      return (el.closest("#sec-spin") ? "#sec-spin" : "#sec-team") + ' [data-bot="' + esc(el.getAttribute("data-bot")) + '"]';
+    }
     if (el.id) return "#" + esc(el.id);
     if (el.matches("button[data-copy]")) return 'button[data-copy="' + esc(el.getAttribute("data-copy")) + '"]';
     if (el.matches("a.go[href]")) return 'a.go[href="' + esc(el.getAttribute("href")) + '"]';
@@ -234,33 +371,41 @@
     if (missing) { location.reload(); return; }
     hideTip();
     var focusKey = keyOf(document.activeElement);
+    var openPanelEl = document.querySelector(".botpanel:not([hidden])");
+    var panelScroll = openPanelEl ? openPanelEl.scrollTop : 0;
     PARTS.forEach(function (sel) {
       var cur = document.querySelector(sel);
-      var openIds = [], openOther = [], notes = [];
-      each("details", function (n, i) { if (n.open) { if (n.id) openIds.push(n.id); else openOther.push(i); } }, cur);
+      var folds = {}, openOther = [], notes = [];
+      each("details", function (n, i) { if (n.id) folds[n.id] = n.open; else if (n.open) openOther.push(i); }, cur);
       each(".act-card .copied:not([hidden])", function (n) {
-        var b = n.parentNode.querySelector("button[data-copy]");
-        if (b) notes.push({ cmd: b.getAttribute("data-copy"), text: n.textContent, bad: n.classList.contains("bad") });
+        var card = n.closest(".act-card");
+        if (card && card.getAttribute("data-card")) {
+          notes.push({ card: card.getAttribute("data-card"), text: n.textContent, bad: n.classList.contains("bad") });
+        }
       }, cur);
       var desks = openIndexes(cur, ".desk", function (n) { return n.classList.contains("open"); });
       cur.innerHTML = doc.querySelector(sel).innerHTML;
-      openIds.forEach(function (id) { var d = document.getElementById(id); if (d && cur.contains(d)) d.open = true; });
+      // Folds keep what the reader did, open or closed; one that is new (or has no id) keeps its default.
+      Object.keys(folds).forEach(function (id) { var d = document.getElementById(id); if (d && cur.contains(d)) d.open = folds[id]; });
       var ds = cur.querySelectorAll("details"), dk = cur.querySelectorAll(".desk");
       openOther.forEach(function (i) { if (ds[i] && !ds[i].id) ds[i].open = true; });
       desks.forEach(function (i) { if (dk[i]) dk[i].classList.add("open"); });
       notes.forEach(function (n) {
-        var b = cur.querySelector('button[data-copy="' + esc(n.cmd) + '"]');
-        var note = b && b.closest(".act-card").querySelector(".copied");
+        var card = cur.querySelector('.act-card[data-card="' + esc(n.card) + '"]');
+        var note = card && card.querySelector(".copied");
         if (!note) return;
-        note.textContent = n.text;
-        note.classList.toggle("bad", n.bad);
-        note.hidden = false;
-        if (!n.bad) note._t = setTimeout(function () { note.hidden = true; }, 3000);
+        showNote(note, n.text, !n.bad);
+        if (!n.bad) { clearTimeout(note._t); note._t = setTimeout(function () { note.hidden = true; }, 3000); }
       });
     });
+    // The open panel stays open on the new data (if that bot is gone, it closes).
+    if (panelState) {
+      var again = panelFor(panelState.name);
+      if (again && showPanel(panelState.name, null, true)) { again.scrollTop = panelScroll; } else { closePanel(false); }
+    }
     if (focusKey) {
-      var again = document.querySelector(focusKey);
-      if (again && again.focus) again.focus({ preventScroll: true });
+      var back = document.querySelector(focusKey);
+      if (back && back.focus) back.focus({ preventScroll: true });
     }
     if (doc.title) document.title = doc.title;
     wire();

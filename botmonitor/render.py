@@ -6,6 +6,7 @@ model renders in any language (``render_page(model, lang=...)``).
 import datetime
 import html
 import json
+import math
 import os
 
 from .analyze import BLOCKERS, DAY_MS, HOUR_MS, SIGNALS
@@ -55,6 +56,7 @@ class Clock:
         return self.dt(ms).strftime("%m-%d")
 
     def ago(self, ms):
+        """The old precise form ("285.1 days ago"). Only Office and History still use it."""
         if not ms:
             return self.t["never"]
         h = (self.now - ms) / HOUR_MS
@@ -64,9 +66,34 @@ class Clock:
             return self.t["ago_h"].format(n=f"{h:.1f}")
         return self.t["ago_d"].format(n=f"{h / 24:.1f}")
 
+    def rel(self, ms):
+        """"6 days ago", "9 months ago": rounded to one unit."""
+        if not ms:
+            return self.t["never"]
+        return self.t["ago_fmt"].format(span=human_span((self.now - ms) / HOUR_MS, self.t))
 
-def _span(hours, t):
-    return t["h_fmt"].format(n=f"{hours:.0f}") if hours < 48 else t["d_fmt"].format(n=f"{hours / 24:.1f}")
+
+def _round(x):
+    """Round half up, so the page script (Math.floor(x + 0.5)) agrees."""
+    return int(math.floor(x + 0.5))
+
+
+def human_span(hours, t):
+    """How long, rounded to one unit: "5 min", "40 hours", "6 days", "9 months", "2 years".
+
+    assets/app.js repeats this for the "made ... ago" line; keep the two the same.
+    """
+    h = max(0.0, float(hours))
+    if h < 1:
+        return t("span_min", n=max(1, _round(h * 60)))
+    if h < 48:
+        return t("span_hour", n=_round(h))
+    d = h / 24
+    if d < 60:
+        return t("span_day", n=_round(d))
+    if d < 730:
+        return t("span_month", n=_round(d / 30.4375))
+    return t("span_year", n=_round(d / 365.25))
 
 
 def tip_for(kind, t, th):
@@ -88,17 +115,18 @@ def signal_why(sig, t, th):
     if k == "needs_you":
         return t["why_needs_you"]
     if k == "decided_idle":
-        return t["why_decided_idle"].format(d=sig["decided_days"], q=_span(sig["quiet_hours"], t))
+        return t["why_decided_idle"].format(decided=human_span(sig["decided_days"] * 24, t),
+                                            quiet=human_span(sig["quiet_hours"], t))
     if k == "mutual_wait":
-        return t["why_mutual_wait"].format(b=sig["target"], d=sig["wait_days"])
+        return t["why_mutual_wait"].format(b=sig["target"], span=human_span(sig["wait_days"] * 24, t))
     if k == "stalled_worker":
-        return t("why_stalled_worker", n=sig.get("workers", 0), h=f"{h:.0f}")
+        return t("why_stalled_worker", n=sig.get("workers", 0), span=human_span(h, t))
     if k == "spinning":
-        return t["why_spinning_lost" if sig.get("lost_worker") else "why_spinning"].format(h=f"{h:.0f}")
+        return t["why_spinning_lost" if sig.get("lost_worker") else "why_spinning"].format(span=human_span(h, t))
     if k == "stale_planned":
-        return t["why_stale_planned"].format(d=f"{h / 24:.1f}")
+        return t["why_stale_planned"].format(span=human_span(h, t))
     if k == "long_wait":
-        return t["why_long_wait"].format(d=f"{h / 24:.1f}")
+        return t["why_long_wait"].format(span=human_span(h, t))
     return t("why_failed_run", n=sig.get("count", 1), h=th["failed_run_window_hours"])
 
 
@@ -126,7 +154,7 @@ def work_cell(ref, title):
 
 
 def _time(clock, at):
-    return f'<time title="{e(clock.stamp(at)) if at else ""}">{e(clock.ago(at))}</time>'
+    return f'<time title="{e(clock.stamp(at)) if at else ""}">{e(clock.rel(at))}</time>'
 
 
 def _bot_order(bots):
@@ -179,10 +207,7 @@ def action_items(model):
 
 
 def _wait_span(ms, t):
-    h = max(0.0, ms / HOUR_MS)
-    if h < 1:
-        return t["min_fmt"].format(n=max(1, round(h * 60)))
-    return _span(h, t) if h >= 48 else t["h_fmt"].format(n=f"{h:.0f}" if h >= 10 else f"{h:.1f}")
+    return human_span(ms / HOUR_MS, t)
 
 
 def card_reason(sig, t, th, redacted):
@@ -223,16 +248,23 @@ def verb_button(sig, t, redacted):
             f' aria-label="{e(t["verb_copy"].format(verb=verb, w=work))}">{e(t["verb_copy_label"].format(verb=verb))}</button>')
 
 
+def spinning_bots(model):
+    return [b for b in model["bots"] if (b.get("spin") or {}).get("spinning")]
+
+
 def render_answer(model, t, cards):
     tot = model["totals"]
     done = sum(len(b["done_today"]) for b in model["bots"])
+    spin = spinning_bots(model)
+    note = (f' <span class="spinnote"><span aria-hidden="true">🌀</span> {e(t("answer_spin", n=len(spin)))}</span>'
+            if spin else "")
     if cards:
         oldest = wait_start(cards[0], model["now"])
         sub = t["answer_sub_act"].format(age=_wait_span(model["now"] - oldest, t), warn=tot["warn"], done=done)
         return (f'<section class="answer act" aria-labelledby="answer"><h1 id="answer">{e(t("answer_act", n=len(cards)))}</h1>'
-                f'<p>{e(sub)}</p></section>')
+                f'<p>{e(sub)}{note}</p></section>')
     return (f'<section class="answer calm" aria-labelledby="answer"><h1 id="answer">{e(t["answer_none"])}</h1>'
-            f'<p>{e(t["answer_sub_calm"].format(warn=tot["warn"], done=done))}</p></section>')
+            f'<p>{e(t["answer_sub_calm"].format(warn=tot["warn"], done=done))}{note}</p></section>')
 
 
 def render_cards(model, t, clock, cards):
@@ -243,14 +275,214 @@ def render_cards(model, t, clock, cards):
     for i, s in enumerate(cards):
         who = e(s["bot"]) + (f' → {e(s["target"])}' if s.get("target") else "")
         since = wait_start(s, model["now"])
+        # data-card names the card, so a live refresh puts focus and the note back on this card
+        # even when two cards link to the same page.
+        key = f'{s["kind"]}:{s["bot"]}:{s["ref"]}'
         lis.append(
-            f'<li class="act-card{" first" if i == 0 else ""}"><div class="body">'
+            f'<li class="act-card{" first" if i == 0 else ""}" data-card="{e(key)}"><div class="body">'
             f'<span class="kind">{e(signal_label(s["kind"], t, th))} · '
-            f'<time title="{e(clock.stamp(since))}">{e(clock.ago(since))}</time></span>'
+            f'<time title="{e(clock.stamp(since))}">{e(clock.rel(since))}</time></span>'
             f'<span class="title">{_work(s["ref"], s["title"])} <span class="who">· {who}</span></span>'
             f'<span class="why">{e(card_reason(s, t, th, red))}</span></div>'
             f'{verb_button(s, t, red)}<span class="copied" role="status" aria-live="polite" hidden></span></li>')
     return f'<ol class="acts" aria-label="{e(t["acts_aria"])}">{"".join(lis)}</ol>'
+
+
+# ---------------------------------------------------------------- spinning idle
+
+def _spin_started(hit):
+    """When the spinning began: the window start for S1, the first failure or try for S2 and S3."""
+    return hit.get("since") if hit["rule"] == "S1" else (hit.get("first_at") or hit.get("last_at"))
+
+
+def _spin_what(hit, t):
+    """What the bot is spinning on (HTML): the schedule(s) for S1 and S2, the task for S3."""
+    if hit["rule"] == "S1":
+        names = [n["name"] for n in hit.get("automations") or [] if n.get("name")]
+        return e(t["list_sep"].join(names))
+    if hit["rule"] == "S2":
+        return e(hit.get("name") or "")
+    return _work(hit["ref"], hit["title"])
+
+
+def spin_detail(hit, bot, t, clock):
+    """One plain sentence for a spin hit."""
+    now_h = lambda ms: (clock.now - ms) / HOUR_MS
+    if hit["rule"] == "S1":
+        return t("spin_s1_detail", n=hit["wakes"], span=human_span(hit["window_hours"], t), bot=bot)
+    if hit["rule"] == "S2":
+        return t("spin_s2_detail", n=hit["failures"], ago=clock.rel(hit["last_at"]))
+    text = t("spin_s3_detail", n=hit["attempts"], span=human_span(now_h(hit["since"]), t))
+    if hit.get("restart") == "owner":
+        text += " " + t["spin_s3_owner"]
+    elif hit.get("restart") == "status":
+        text += " " + t["spin_s3_status"]
+    return text
+
+
+def spin_evidence(hit, t, clock):
+    """The facts behind a spin hit, as one line (no raw status codes)."""
+    if hit["rule"] == "S1":
+        last = hit.get("last_activity")
+        parts = [t("spin_ev_s1", n=hit["wakes"], span=human_span(hit["window_hours"], t)),
+                 t["spin_ev_s1_last"].format(ago=clock.rel(last)) if last else t["spin_ev_s1_none"]]
+    elif hit["rule"] == "S2":
+        parts = [t("spin_ev_s2", n=hit["failures"])]
+        if hit.get("error"):
+            parts.append(t["spin_ev_error"].format(error=hit["error"]))
+    else:
+        parts = [t("spin_ev_s3", n=hit["attempts"], span=human_span((clock.now - hit["since"]) / HOUR_MS, t))]
+    return t["spin_evidence"].format(text=t["list_sep"].join(parts))
+
+
+def _spin_hits(model):
+    rows = [(b["name"], h) for b in model["bots"] for h in (b.get("spin") or {}).get("hits") or []]
+    rows.sort(key=lambda r: (_spin_started(r[1]) or 0, r[0].lower(), r[1]["rule"]))
+    return rows
+
+
+def _more_button(name, t, cls="linkbtn"):
+    label = t["spin_more"]
+    return (f'<button type="button" class="{cls}" data-bot="{e(name)}" aria-haspopup="dialog"'
+            f' aria-label="{e(t["more_aria"].format(label=label, bot=name))}">{e(label)} →</button>')
+
+
+def render_spin(model, t, clock):
+    """Only when a bot is spinning; open by default, right under the action cards."""
+    rows = _spin_hits(model)
+    if not rows:
+        return ""
+    lis = []
+    for name, hit in rows:
+        rule = t["spin_rule_" + hit["rule"].lower()]
+        age = human_span((model["now"] - (_spin_started(hit) or model["now"])) / HOUR_MS, t)
+        what = _spin_what(hit, t)
+        lis.append(
+            f'<li class="spin-row" data-spin="{e(hit["rule"])}:{e(name)}">'
+            f'<span class="r">{e(rule)} · {e(t["spin_for"].format(span=age))}</span>'
+            f'<span class="what"><b>{e(name)}</b>{" · " + what if what else ""}</span>'
+            f'{_more_button(name, t)}'
+            f'<span class="d">{e(spin_detail(hit, name, t, clock))}</span>'
+            f'<span class="e">{e(spin_evidence(hit, t, clock))}</span></li>')
+    return (f'<details class="fold spin" id="sec-spin" open><summary><span class="swirl" aria-hidden="true">🌀</span>'
+            f'{e(t("sec_spin", n=len(rows)))}</summary>'
+            f'<p class="spin-intro">{e(t["spin_intro"])}</p><ul class="spin-rows">{"".join(lis)}</ul></details>')
+
+
+PANEL_ROWS = 30
+SPIN_WHY_ORDER = ("bot_paused", "needs_you", "watching", "owner_paused", "live_worker")
+
+
+def not_spinning_text(spin, t):
+    """"Not spinning: it is waiting on your answer." from the model's exclusion reasons."""
+    spin = spin or {}
+    why = {spin.get("excluded"), spin.get("s1_excluded")} | {x.get("reason") for x in spin.get("item_exclusions") or []}
+    why = [k for k in SPIN_WHY_ORDER if k in why]
+    if not why:
+        return t["spin_ok_plain"]
+    return t["spin_ok_why"].format(why=t["list_sep"].join(t["spin_why_" + k] for k in why))
+
+
+def _repo_name(r, t):
+    return t["repo_ref_redacted"].format(n=r["repo_id"]) if r.get("repo") is None else r["repo"]
+
+
+def _pr_text(pr, t):
+    ref = t["pr_hidden"] if pr.get("repo") is None or pr.get("number") is None else f'{pr["repo"]}#{pr["number"]}'
+    text = t["hist_pr"].format(ref=ref)
+    state = pr.get("state")
+    if not state or not isinstance(state, str):
+        return text
+    key = "pr_state_" + state.strip().lower()
+    label = t[key] if key in ("pr_state_open", "pr_state_merged", "pr_state_closed") else _clip_text(state, 24)
+    return t["hist_pr_state"].format(pr=text, state=label)
+
+
+def _panel_spin(b, model, t, clock):
+    spin = b.get("spin") or {}
+    hits = spin.get("hits") or []
+    if not hits:
+        return f'<p class="spinbox ok"><span aria-hidden="true">✓</span> {e(not_spinning_text(spin, t))}</p>'
+    out = []
+    for hit in hits:
+        out.append(f'<div class="spinbox"><b>{e(t["spin_rule_" + hit["rule"].lower()])}</b>'
+                   f'<span class="d">{e(spin_detail(hit, b["name"], t, clock))}</span>'
+                   f'<small>{e(spin_evidence(hit, t, clock))}</small></div>')
+    return "".join(out)
+
+
+def _panel_direction(b, model, t):
+    d = b.get("direction") or {}
+    red = model["redacted"]
+    unset = t["dir_hidden"] if red else t["dir_unset"]
+    work = d.get("in_progress") or []
+    rows = [f'<dt>{e(t["dir_purpose"])}</dt><dd>{e(d.get("purpose") or unset)}</dd>']
+    if work:
+        now_items = "".join(f'<li>{_work(w["ref"], w["title"])}</li>' for w in work[:5])
+        done_items = "".join(
+            f'<li>{(e(w["ref"]) + ": ") if len(work) > 1 else ""}{e(w.get("done_means") or unset)}</li>' for w in work[:5])
+        rows.append(f'<dt>{e(t["dir_now"])}</dt><dd><ul>{now_items}</ul></dd>')
+        rows.append(f'<dt>{e(t["dir_done_means"])}</dt><dd><ul>{done_items}</ul></dd>')
+    else:
+        rows.append(f'<dt>{e(t["dir_now"])}</dt><dd>{e(t["dir_none_now"])}</dd>')
+    repos = d.get("repos") or []
+    if repos:
+        listing = t["list_sep"].join(f'{_repo_name(r, t)} ({r["items"]})' for r in repos)
+        line = t("dir_repos", n=d.get("recent_pr_items", 0), list=listing)
+    else:
+        line = t["dir_repos_none"]
+    return f'<dl>{"".join(rows)}</dl><p class="repos">{e(line)}</p>'
+
+
+def _panel_history(b, model, t, clock):
+    h = b.get("history") or {}
+    rows = h.get("items") or []
+    if not rows:
+        return f'<p class="empty">{e(t["hist_empty"].format(days=h.get("days", 14)))}</p>'
+    lis = []
+    for r in rows[:PANEL_ROWS]:
+        done = r["outcome"] == "done"
+        extra = "".join(f'<small>{e(_pr_text(p, t))}</small>' for p in r.get("prs") or [])
+        if r.get("reason"):
+            extra += f'<small>{e(t["hist_reason"].format(text=r["reason"]))}</small>'
+        if r.get("duration_hours") is not None:
+            extra += f'<small>{e(t["hist_took"].format(span=human_span(r["duration_hours"], t)))}</small>'
+        lis.append(
+            f'<li><span class="oc {"ok" if done else "cx"}">{e(t["out_done" if done else "out_canceled"])}</span>'
+            f'<span class="t">{_work(r["ref"], r["title"])}{extra}</span>'
+            f'<span class="m">{_time(clock, r["closed_at"])}</span></li>')
+    more = len(rows) - PANEL_ROWS
+    tail = f'<p class="hint">{e(t("hist_more", n=more))}</p>' if more > 0 else ""
+    return f'<ul class="rows hist">{"".join(lis)}</ul>{tail}'
+
+
+def render_panel(i, b, model, t, clock):
+    """One bot's panel: spin check, direction, last 14 days. Hidden until a button opens it."""
+    pid = f"bp-{i}"
+    st = team_state(b)
+    doing = _doing(b, t) or t["team_none"]
+    paused = f'<span class="tag muted">{e(t["paused"])}</span> ' if b["paused"] else ""
+    h = b.get("history") or {}
+    summary = t["hist_sum"].format(done=h.get("done", 0), canceled=h.get("canceled", 0))
+    return (
+        f'<section class="botpanel" id="{pid}" data-panel-for="{e(b["name"])}" role="dialog" aria-modal="true"'
+        f' aria-labelledby="{pid}-h" tabindex="-1" hidden>'
+        f'<div class="bp-head"><h2 id="{pid}-h">{e(b["name"])}</h2>'
+        f'<button type="button" class="bp-close" data-bp-close>{e(t["panel_close"])} ✕</button></div>'
+        f'<p class="bp-state"><span class="st st-{st}">{e(t["st_" + st])}</span> <span aria-hidden="true">·</span> {paused}{e(_clip_text(doing, TITLE_MAX))}</p>'
+        f'<section aria-labelledby="{pid}-s"><h3 id="{pid}-s"><span aria-hidden="true">🌀</span> {e(t["panel_spin_h"])}</h3>'
+        f'{_panel_spin(b, model, t, clock)}</section>'
+        f'<section aria-labelledby="{pid}-d"><h3 id="{pid}-d"><span aria-hidden="true">🧭</span> {e(t["panel_dir_h"])}</h3>'
+        f'{_panel_direction(b, model, t)}</section>'
+        f'<section aria-labelledby="{pid}-l"><h3 id="{pid}-l"><span aria-hidden="true">📜</span> '
+        f'{e(t["panel_hist_h"].format(days=h.get("days", 14)))} <span class="sum">· {e(summary)}</span></h3>'
+        f'{_panel_history(b, model, t, clock)}</section></section>')
+
+
+def render_panels(model, t, clock):
+    bots = _bot_order(model["bots"])
+    return ('<div class="scrim" data-scrim hidden></div>'
+            + "".join(render_panel(i, b, model, t, clock) for i, b in enumerate(bots)))
 
 
 def _fold(key, title, body, open_=False):
@@ -295,20 +527,25 @@ def render_team(model, t, clock):
         st = team_state(b)
         doing = _doing(b, t) or t["team_none"]
         paused = f'{e(t["paused"])} · ' if b["paused"] else ""
+        flag = (f' <span class="spinflag"><span aria-hidden="true">🌀</span> {e(t["spin_flag"])}</span>'
+                if (b.get("spin") or {}).get("spinning") else "")
         lis.append(
-            f'<li class="bot"><b>{e(b["name"])}</b> <span class="st st-{st}">{e(t["st_" + st])}</span>'
+            f'<li><button type="button" class="bot" data-bot="{e(b["name"])}" aria-haspopup="dialog">'
+            f'<span class="nm"><b>{e(b["name"])}</b> <span class="st st-{st}">{e(t["st_" + st])}</span>{flag}</span>'
             f'<span class="bnow">{paused}{e(_clip_text(doing, TITLE_MAX))}</span>'
             f'<span class="m">{e(t["team_counts"].format(n=b["open"], done=len(b["done_today"])))} · '
-            f'{_time(clock, b["last"])}</span></li>')
-    return _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>')
+            f'{_time(clock, b["last"])}</span>'
+            f'<span class="more">{e(t["spin_more"])} →</span></button></li>')
+    return _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>', open_=True)
 
 
 def render_inbox(model, t, clock):
     cards = action_items(model)
-    return (render_answer(model, t, cards) + render_cards(model, t, clock, cards)
+    return (render_answer(model, t, cards) + render_cards(model, t, clock, cards) + render_spin(model, t, clock)
             + render_attention(model, t, clock) + render_done(model, t, clock) + render_team(model, t, clock)
             + f'<footer class="foot"><p>{e(t["footer_how"])}</p>'
-              f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p></footer>')
+              f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p></footer>'
+            + render_panels(model, t, clock))
 
 
 # ---------------------------------------------------------------- office
@@ -547,9 +784,12 @@ def render_waiting_page(language, title, live):
 
 
 def render_made_ago(model, t):
-    """Static files: "made 3 h ago", filled in by the browser from the time the page was made."""
-    fmts = "".join(f' data-{k.replace("_", "-")}="{e(t[k])}"' for k in ("ago_min", "ago_h", "ago_d", "made_ago"))
-    return f'<p class="made" data-at="{int(model["now"])}"{fmts} hidden></p>'
+    """Static files: "made 3 days ago", filled in by the browser from the time the page was made.
+    The line turns into a warning once the page is a day old."""
+    spans = {k: [t[f"span_{k}.one"], t[f"span_{k}.other"]] for k in ("min", "hour", "day", "month", "year")}
+    fmts = "".join(f' data-{k.replace("_", "-")}="{e(t[k])}"' for k in ("ago_fmt", "made_ago", "made_old"))
+    return (f'<p class="made" data-at="{int(model["now"])}" data-spans="{e(json.dumps(spans, ensure_ascii=False))}"'
+            f'{fmts} hidden></p>')
 
 
 def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):

@@ -15,6 +15,7 @@
   --run-ok:#2f9e44; --run-skip:#aab2bd; --run-fail:#d6336c; --bar:#7c9bd6; --bar-live:#2f6fde;
   --ev-created:#f08c00; --ev-act:#748094; --ev-closed:#2f9e44; --now:#e03131;
   --go-bg:#b42318; --go-fg:#ffffff;
+  --spin:#6a3cbf; --spin-bg:#f1ebfb;
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){
@@ -31,6 +32,7 @@
     --mug:#dfe3e8; --steam:#6f7884; --sofa:#5d4390; --sofa-dark:#432e6c;
     --run-skip:#59616c; --bar:#4d6aa3; --bar-live:#7aa7ff; --ev-act:#8a95a8;
     --go-bg:#ff8f85; --go-fg:#1b0f0e;
+    --spin:#c9b3ff; --spin-bg:#2a2140;
     color-scheme:dark;
   }
 }
@@ -49,16 +51,24 @@ h3{font-size:13px;margin:0 0 6px;color:var(--muted);font-weight:600}
 .live-bad{color:var(--warn-fg)}
 .live-bad .live-dot{background:var(--light-warn)}
 .made{margin:2px 0 0;color:var(--muted);font-size:12px}
+/* a page made over a day ago: say so loudly, so nobody acts on old data */
+.made.old{display:inline-block;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);font-weight:600;font-size:13px;border:1px solid var(--warn-line)}
+.made.old::before{content:"⚠ "}
+[hidden]{display:none!important}
 /* --serve data that may be old: the answer and cards fade so nobody acts on them by mistake */
-.stale #inbox .answer,.stale #inbox .acts{opacity:.5;filter:grayscale(.7);transition:opacity .2s}
+.stale #inbox .answer,.stale #inbox .acts,.stale #inbox .fold.spin{opacity:.5;transition:opacity .2s}
+/* no filter on .acts: a filter would make it the containing block of the fixed "Copied" note */
+.stale #inbox .answer,.stale #inbox .act-card .body,.stale #inbox .act-card .go{filter:grayscale(.7)}
 main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .team{margin:0;font-weight:600;font-size:15px;overflow-wrap:anywhere}
-.desk:focus-visible,.tl button:focus-visible,.seg button:focus-visible,.go:focus-visible,.foot a:focus-visible,.back a:focus-visible,.fold summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.desk:focus-visible,.tl button:focus-visible,.seg button:focus-visible,.go:focus-visible,.bot:focus-visible,.linkbtn:focus-visible,.bp-close:focus-visible,.botpanel:focus-visible,.foot a:focus-visible,.back a:focus-visible,.fold summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* ---------------- inbox: the answer, the cards, the folded sections */
 .answer{margin:6px 0 0;padding:16px 18px 14px;border-radius:16px;background:var(--bad-bg);border:2px solid var(--act-line)}
 .answer.calm{background:var(--ok-bg);border-color:var(--light-ok)}
 .answer h1{font-size:clamp(24px,5.5vw,34px);line-height:1.2;margin:0;text-wrap:balance;overflow-wrap:anywhere}
 .answer p{margin:6px 0 0;color:var(--fg);opacity:.85;font-size:14px}
+.spinnote{font-weight:700;color:var(--spin);white-space:nowrap}
+.answer p .spinnote{opacity:1}
 .acts{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
 .act-card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center}
 .act-card.first{border:2px solid var(--act-line);box-shadow:0 0 0 3px color-mix(in srgb,var(--act-line) 18%,transparent)}
@@ -70,9 +80,12 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:10px;background:var(--go-bg);color:var(--go-fg);font-weight:700;font-size:15px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .go:hover{filter:brightness(1.08)}
 .go.off{background:var(--muted-bg);color:var(--muted-fg);cursor:default}
-/* the note sits over the bottom of the card, so nothing below it moves */
-.copied{position:absolute;left:8px;right:8px;bottom:8px;z-index:2;font-size:13px;font-weight:600;color:var(--ok-fg);background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok-fg) 30%,transparent);border-radius:8px;padding:6px 10px;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-.copied.bad{color:var(--warn-fg);background:var(--warn-bg)}
+/* A copy that worked: a toast at the bottom of the window (the top when the card is down there). It covers nothing
+   of its card, pushes nothing and lets clicks through; app.js picks the side. A copy that failed stays in its card
+   (.bad) with the command selectable. */
+.copied{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;width:min(560px,calc(100vw - 24px));font-size:13px;font-weight:600;color:var(--ok-fg);background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok-fg) 30%,transparent);border-radius:10px;padding:8px 12px;overflow-wrap:anywhere;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;user-select:text;-webkit-user-select:text}
+.copied.top{bottom:auto;top:16px}
+.copied.bad{cursor:text;position:static;transform:none;width:auto;grid-column:1 / -1;pointer-events:auto;box-shadow:none;color:var(--warn-fg);background:var(--warn-bg)}
 .fold{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
 .fold summary{padding:12px 16px;font-size:15px;list-style:none;display:flex;align-items:center;gap:8px;min-height:44px}
 .fold summary::-webkit-details-marker{display:none}
@@ -84,12 +97,56 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .rows small{display:block;color:var(--muted);font-size:13px}
 .rows .m,.bots .m{color:var(--muted);font-size:12px;white-space:nowrap}
 .bots{list-style:none;margin:0;padding:0 16px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
-.bot{border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.bots li{display:flex;min-width:0}
+.bot{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;min-height:44px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
+.bot:hover{border-color:var(--accent)}
+.bot .nm{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}
 .bot b{overflow-wrap:anywhere}
 .bot .bnow{font-size:13px;overflow-wrap:anywhere}
+.bot .more{color:var(--accent);font-size:12px;margin-top:2px}
+.spinflag{color:var(--spin);font-weight:700;font-size:12px;white-space:nowrap}
 .st{font-size:12px;font-weight:600}
 .st-act{color:var(--bad-fg)}.st-warn{color:var(--warn-fg)}.st-working{color:var(--ok-fg)}.st-waiting,.st-idle{color:var(--muted)}
 .none{margin:0;padding:0 16px 14px;color:var(--muted)}
+/* spinning idle: its own colour, its own section, open by default */
+.fold.spin{border:2px solid var(--spin);background:var(--spin-bg)}
+.fold.spin summary{color:var(--spin);font-weight:700}
+.fold.spin summary::before{color:var(--spin)}
+.swirl{display:inline-block;animation:swirl 2s linear 2}
+@keyframes swirl{to{transform:rotate(360deg)}}
+.spin-intro{margin:0;padding:0 16px 8px;color:var(--muted);font-size:13px}
+.spin-rows{list-style:none;margin:0;padding:0 12px 12px;display:grid;gap:8px}
+.spin-row{background:var(--panel);color:var(--fg);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.spin-row .r{grid-column:1;font-size:12px;font-weight:700;color:var(--spin);overflow-wrap:anywhere}
+.spin-row .what{grid-column:1;overflow-wrap:anywhere}
+.spin-row .linkbtn{grid-column:2;grid-row:1 / span 2;align-self:center}
+.spin-row .d{grid-column:1 / -1;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.spin-row .e{grid-column:1 / -1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.linkbtn{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--accent);font-weight:600;cursor:pointer;white-space:nowrap}
+.linkbtn:hover{border-color:var(--accent)}
+/* the bot panel: a sheet on the right, or at the bottom on a phone */
+.scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.4)}
+.botpanel{position:fixed;top:0;right:0;bottom:0;z-index:31;width:min(460px,100%);padding:16px 18px 28px;overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--fg);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.2)}
+.bp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.bp-head h2{font-size:22px;margin:0;overflow-wrap:anywhere}
+.bp-close{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;font-weight:600}
+.bp-state{margin:2px 0 0;overflow-wrap:anywhere}
+.botpanel h3{font-size:14px;margin:20px 0 8px;color:var(--muted);font-weight:600}
+.botpanel h3 .sum{font-weight:400}
+.botpanel dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px}
+.botpanel dt{color:var(--muted)}
+.botpanel dd{margin:0;overflow-wrap:anywhere}
+.botpanel dd ul{margin:0;padding:0;list-style:none;display:grid;gap:2px}
+.botpanel .repos{margin:10px 0 0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.spinbox{margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--spin-bg);display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.spinbox.ok{background:var(--ok-bg);color:var(--ok-fg);flex-direction:row;gap:6px}
+.spinbox b{color:var(--spin)}
+.spinbox small{color:var(--muted)}
+.botpanel .empty{margin:0}
+.hist{padding:0}
+.oc{font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.oc.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.oc.cx{background:var(--muted-bg);color:var(--muted-fg)}
 .foot{color:var(--muted);font-size:13px;margin-top:18px}
 .foot p{margin:4px 0}
 .foot a,.back a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}
@@ -240,6 +297,9 @@ html.js .tl-7d .tl[data-range="7d"]{display:block}
 @media (max-width:640px){
   .act-card{grid-template-columns:1fr}
   .go{justify-self:start}
+  .spin-row{grid-template-columns:1fr}
+  .spin-row .linkbtn{grid-column:1;grid-row:auto;justify-self:start}
+  .botpanel{top:auto;left:0;width:100%;max-height:88vh;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.2)}
   .top{padding:10px 16px 6px}
   .desks{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .floor{padding:10px;border-width:4px}

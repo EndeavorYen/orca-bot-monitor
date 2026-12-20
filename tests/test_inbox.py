@@ -62,7 +62,7 @@ class AnswerTest(unittest.TestCase):
 
     def test_subline_names_the_oldest_wait(self):
         s = snap([item(1, "needs_you", 3), item(2, "needs_you", 30)])
-        self.assertIn("The oldest has waited 30 h. Start at the top.", page_for(s))
+        self.assertIn("The oldest has waited 30 hours. Start at the top.", page_for(s))
         self.assertIn("最久的已經等了 30 小時，從最上面開始。", page_for(s, lang="zh-TW"))
 
 
@@ -158,8 +158,10 @@ class CardTest(unittest.TestCase):
 class FoldTest(unittest.TestCase):
     def test_sections_are_folded(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for key in ("attention", "done", "team"):
+        for key in ("attention", "done"):
             self.assertRegex(page, rf'<details class="fold" id="sec-{key}"><summary>')
+        # The team is open: one click from a bot to its history (PR-4).
+        self.assertRegex(page, r'<details class="fold" id="sec-team" open><summary>')
         self.assertIn("Keep an eye on (5)", page)
         self.assertIn("Done today (2)", page)
 
@@ -456,6 +458,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 page = ctx.new_page()
                 page.goto(f"http://127.0.0.1:{port}/en/")
                 page.click("#sec-done > summary")
+                page.click("#sec-team > summary")  # the team is open by default; the reader closes it
                 q = 'button[data-copy="orca bot item show 127"]'  # the question card stays after the next read
                 page.focus(q)
                 page.keyboard.press("Enter")

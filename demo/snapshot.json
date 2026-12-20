@@ -7,42 +7,50 @@
   {
    "id": "bot-atlas",
    "name": "Atlas",
-   "paused": false
+   "paused": false,
+   "purpose": "Owns auth and platform plumbing"
   },
   {
    "id": "bot-juno",
    "name": "Juno",
-   "paused": false
+   "paused": false,
+   "purpose": "Keeps the test suite and CI healthy"
   },
   {
    "id": "bot-orion",
    "name": "Orion",
-   "paused": false
+   "paused": false,
+   "purpose": "Keeps the data pipeline fast and healthy"
   },
   {
    "id": "bot-vega",
    "name": "Vega",
-   "paused": false
+   "paused": false,
+   "purpose": "Owns caching and performance"
   },
   {
    "id": "bot-lyra",
    "name": "Lyra",
-   "paused": false
+   "paused": false,
+   "purpose": "Ships releases and release notes"
   },
   {
    "id": "bot-nova",
    "name": "Nova",
-   "paused": false
+   "paused": false,
+   "purpose": "Housekeeping and cleanup"
   },
   {
    "id": "bot-rigel",
    "name": "Rigel",
-   "paused": false
+   "paused": false,
+   "purpose": "Runs infrastructure changes"
   },
   {
    "id": "bot-mira",
    "name": "Mira",
-   "paused": false
+   "paused": false,
+   "purpose": "Maintains settings, config and docs"
   }
  ],
  "items": {
@@ -66,7 +74,8 @@
       "startedAt": 1773146880000,
       "settledAt": null
      }
-    ]
+    ],
+    "doneMeans": "Every route goes through the new middleware"
    },
    {
     "uid": "atlas-item-102",
@@ -377,7 +386,8 @@
       "startedAt": 1773118800000,
       "settledAt": 1773132120000
      }
-    ]
+    ],
+    "doneMeans": "The checkout test passes 20 runs in a row"
    },
    {
     "uid": "juno-item-115",
@@ -410,6 +420,14 @@
       "title": "Implement and test",
       "startedAt": 1773104152944,
       "settledAt": 1773108825765
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/web-app#231",
+      "pr": {
+       "ref": "acme/web-app#231",
+       "state": "open"
+      }
      }
     ]
    },
@@ -526,7 +544,8 @@
       "startedAt": 1773117000000,
       "settledAt": null
      }
-    ]
+    ],
+    "doneMeans": "Nightly export finishes in under 20 minutes three nights in a row"
    },
    {
     "uid": "orion-item-121",
@@ -562,6 +581,14 @@
       "title": "Implement and test",
       "startedAt": 1772915766994,
       "settledAt": 1772927446010
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/data-pipeline#88",
+      "pr": {
+       "ref": "acme/data-pipeline#88",
+       "state": "merged"
+      }
      }
     ]
    },
@@ -583,6 +610,14 @@
       "title": "Implement and test",
       "startedAt": 1772861980496,
       "settledAt": 1772879209033
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/data-pipeline#84",
+      "pr": {
+       "ref": "acme/data-pipeline#84",
+       "state": "merged"
+      }
      }
     ]
    },
@@ -604,6 +639,14 @@
       "title": "Implement and test",
       "startedAt": 1772855982180,
       "settledAt": 1772876898524
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/data-pipeline#80",
+      "pr": {
+       "ref": "acme/data-pipeline#80",
+       "state": "open"
+      }
      }
     ]
    },
@@ -646,6 +689,14 @@
       "title": "Implement and test",
       "startedAt": 1772910574580,
       "settledAt": 1772923114726
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/docs-site#40",
+      "pr": {
+       "ref": "acme/docs-site#40",
+       "state": "merged"
+      }
      }
     ]
    },
@@ -673,6 +724,20 @@
     "closedAt": 1772301600000,
     "wait": null,
     "question": null,
+    "links": []
+   },
+   {
+    "uid": "orion-item-172",
+    "number": 172,
+    "title": "Move export to the new cluster",
+    "status": "canceled",
+    "createdAt": 1772200800000,
+    "lastActivityAt": 1772460000000,
+    "updatedAt": 1772460000000,
+    "closedAt": 1772460000000,
+    "wait": null,
+    "question": null,
+    "closeNote": "Owner: not this quarter",
     "links": []
    }
   ],
@@ -711,7 +776,8 @@
       "startedAt": 1773148680000,
       "settledAt": null
      }
-    ]
+    ],
+    "doneMeans": "The owner picked a policy and it is written down"
    },
    {
     "uid": "vega-item-129",
@@ -731,6 +797,14 @@
       "title": "Implement and test",
       "startedAt": 1773080459361,
       "settledAt": 1773088918268
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/web-app#212",
+      "pr": {
+       "ref": "acme/web-app#212",
+       "state": "merged"
+      }
      }
     ]
    },
@@ -857,6 +931,14 @@
       "title": "Implement and test",
       "startedAt": 1772774851022,
       "settledAt": 1772794351931
+     },
+     {
+      "kind": "pr",
+      "ref": "acme/web-app#205",
+      "pr": {
+       "ref": "acme/web-app#205",
+       "state": "merged"
+      }
      }
     ]
    },
