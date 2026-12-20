@@ -58,7 +58,7 @@
       "dispatch_contexts": ["id", "dispatched_at", "completed_at", "assignee_orca_session_id"],
       "worker_dispatches": ["dispatch_id", "worktree_id"]
     },
-    "bot-work.sqlite": {"bot_work": ["bot_id", "dispatch_id"]},
+    "bot-work.sqlite": {"bot_work": ["bot_id", "dispatch_id", "closed_at"]},
     "bot-items.sqlite": {"item_links": ["item_uid", "kind", "ref"]},
     "agent-session-domain.db": {"agent_session_records": ["session_id", "record_json"]},
     "record_json": {"chain": "providerHandleChain", "claude_handle": ["handle.provider", "handle.sessionId"], "native_handle": ["handle.agent", "handle.nativeId"]},
