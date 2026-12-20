@@ -18,6 +18,7 @@ string-table key and a number) that the renderer words in the page language,
 so one Orca read can be rendered in every language.
 """
 import datetime
+import re
 from collections import Counter
 
 from . import history, rules
@@ -85,6 +86,34 @@ class Redactor:
 
 def _activity(item):
     return item.get("lastActivityAt") or item.get("updatedAt") or item.get("createdAt") or 0
+
+
+WEB_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+
+def item_link(item, red):
+    """The web page for an item's next step: a PR link's URL first, then a plain
+    URL link, then a PR URL Orca put on a helper's link. Only http(s) URLs, so
+    the page can link to it safely; None when redacted or when there is none."""
+    if red.enabled:
+        return None
+    found = []
+    for link in item.get("links") or []:
+        info = link.get("pr") if isinstance(link.get("pr"), dict) else {}
+        kind = link.get("kind")
+        if kind == "pr":
+            rank, values = 0, (info.get("url"), link.get("url"), link.get("ref"), info.get("ref"))
+        elif kind == "url":
+            rank, values = 1, (link.get("url"), link.get("ref"))
+        elif kind == "dispatch" and info:
+            rank, values = 2, (info.get("url"), info.get("ref"))
+        else:
+            continue
+        for value in values:
+            if isinstance(value, str) and WEB_URL_RE.fullmatch(value.strip()):
+                found.append((rank, len(found), value.strip()))
+                break
+    return min(found)[2] if found else None
 
 
 def run_category(status, cfg):
@@ -287,7 +316,8 @@ def _analyze_bot(bot, items, snap, ctx):
         evs = ctx["events"].get(item.get("uid")) or []
         blocker, blocker_bot = _blocker(item, wait_text, bot["name"], ctx)
         base = {"ref": red.item_ref(item), "title": red.item_title(item), "status": status, "at": act,
-                "idle_hours": round(idle_h, 1), "uid": item.get("uid"), "number": item.get("number")}
+                "idle_hours": round(idle_h, 1), "uid": item.get("uid"), "number": item.get("number"),
+                "link": item_link(item, red)}
         row = {**base, "blocker": blocker, "blocker_bot": blocker_bot, "bot": bot["name"],
                "wait_since": wait.get("at") or act, "note": red.note(wait_text), "live": len(live)}
 
@@ -440,6 +470,7 @@ def _mutual_waits(bots, snap, all_items, ctx):
             a["signals"].append({"ref": row["ref"], "title": row["title"], "status": "waiting", "at": row["at"],
                                  "note": row["note"],
                                  "idle_hours": row["idle_hours"], "kind": "mutual_wait", "target": target,
+                                 "number": row["number"], "link": row["link"],
                                  "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})
             pairs.setdefault((a["name"], target), []).append(
                 {"ref": row["ref"], "title": row["title"], "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})

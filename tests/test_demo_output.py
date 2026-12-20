@@ -98,12 +98,17 @@ class DemoOutputTests(unittest.TestCase):
             self.assertEqual(unknown, [], f"words not from the fixture or UI strings ({extra})")
             self.assertEqual(scan_text(text), [], f"private-looking data in demo page ({extra})")
 
-    def test_report_sections_in_order(self):
+    def test_inbox_sections_in_order(self):
+        # Answer, cards, then the folded sections and the footer; the old Report
+        # sections (For you table, waiting-on bars, Trend, Each bot, FYI, the long
+        # explanation) and the tab bar are gone.
         page = self.render("--lang", "zh-TW")
-        order = ["sec-act", "sec-warn", "sec-blockers", "sec-trend", "sec-overview", "sec-info", "sec-how"]
-        pos = [page.index(f'id="{k}"') for k in order]
+        order = ['id="answer"', 'class="acts"', 'id="sec-attention"', 'id="sec-done"', 'id="sec-team"', 'class="foot"']
+        pos = [page.index(k) for k in order]
         self.assertEqual(pos, sorted(pos))
-        self.assertLess(page.index('class="headline"'), pos[0])
+        for gone in ('role="tablist"', 'class="headline"', 'id="sec-act"', 'id="sec-blockers"', 'id="sec-trend"',
+                     'id="sec-overview"', 'id="sec-info"', 'id="sec-how"', 'class="stackbar"'):
+            self.assertNotIn(gone, page, gone)
 
     def test_plain_words_in_chinese_page(self):
         collector = TextCollector()
@@ -111,15 +116,18 @@ class DemoOutputTests(unittest.TestCase):
         text = "\n".join(collector.chunks)
         for word in ("worker", "dispatch", "precheck", "item", "空轉", "動靜", "放著沒動", "等太久", "排程失敗"):
             self.assertNotIn(word, text, word)
-        for phrase in ("要你處理：", "真的卡住：", "個 bot 在做事", "正在做事的分身", "沒事跳過", "等待超過 3 天"):
+        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解開", "回答", "歷史"):
             self.assertIn(phrase, text, phrase)
 
-    def test_headline_lists_what_needs_you(self):
+    def test_cards_list_what_needs_you_oldest_first(self):
         page = self.render()
-        head = page[page.index('class="headline"'):page.index('role="tablist"')]
-        for ref in ("task 127", "task 153"):
-            self.assertIn(ref, head)
-        self.assertIn("Lyra is waiting on Nova", head)
+        cards = page[page.index('class="acts"'):page.index('id="sec-attention"')]
+        pos = [cards.index(ref) for ref in ("task 153", "task 154", "task 127")]
+        self.assertEqual(pos, sorted(pos))
+        self.assertIn("Lyra → Nova", cards)
+        self.assertEqual(cards.count('class="act-card'), 3)
+        self.assertEqual(cards.count('class="act-card first"'), 1)
+        self.assertLess(cards.index('class="act-card first"'), pos[0])
 
     def test_office_shows_each_bot_once(self):
         page = self.render()
@@ -141,8 +149,10 @@ class DemoOutputTests(unittest.TestCase):
         self.assertNotRegex(page, r"<(?:script|link|img)[^>]+(?:src|href)=")
         self.assertNotIn("http://", page)
         self.assertNotIn("https://", page)
-        for view in ("panel-report", "panel-office", "panel-timeline"):
+        for view in ('id="inbox"', 'id="history"', 'id="office"'):
             self.assertIn(view, page)
+        # Office is an easter egg (?view=office): nothing on the page links to it.
+        self.assertNotRegex(page, r'href="[^"]*view=office')
 
 
 if __name__ == "__main__":

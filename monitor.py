@@ -2,8 +2,8 @@
 """Local progress monitor for an Orca bot team.
 
 Reads Orca items and automation runs through the Orca CLI (read-only) and
-writes one self-contained HTML page with three views: report, office and
-timeline, in English and Chinese (out/index.html in the default language plus
+writes one self-contained HTML page (an inbox of what needs you, with the
+timeline behind a History link), in English and Chinese (out/index.html in the default language plus
 out/index.<other>.html, linked by the switch at the top of the page).
 
     python3 monitor.py                      # real data -> out/index.html

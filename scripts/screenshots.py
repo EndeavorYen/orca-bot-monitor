@@ -4,9 +4,9 @@
     python3 scripts/screenshots.py out/index.html --out-dir out/shots
     python3 scripts/screenshots.py out/demo.html --out-dir docs --width 1280
 
-Set $CHROME to the browser binary if it is not on PATH. Each view is opened
-through its URL hash (#report, #office, #timeline). Use --mobile for a
-390 px wide phone layout.
+Set $CHROME to the browser binary if it is not on PATH. Views: the inbox (the
+page itself), history (#history) and office (?view=office). Use --mobile for
+a 390 px wide phone layout.
 """
 import argparse
 import glob
@@ -41,7 +41,7 @@ def main():
     ap.add_argument("--mobile", action="store_true", help="390 px wide, 2x scale")
     ap.add_argument("--prefix", default="")
     ap.add_argument("--dark", action="store_true", help="force the dark color scheme")
-    ap.add_argument("--views", default="report,office,timeline")
+    ap.add_argument("--views", default="inbox,history,office")
     args = ap.parse_args()
 
     chrome = find_chrome()
@@ -50,9 +50,10 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
     url = "file://" + os.path.abspath(args.page)
     width = 390 if args.mobile else args.width
-    default_h = {"report": 1000, "office": 1100, "timeline": 820}
+    default_h = {"inbox": 900, "office": 1100, "history": 820}
     if args.mobile:
-        default_h = {"report": 1300, "office": 1700, "timeline": 1100}
+        default_h = {"inbox": 1300, "office": 1700, "history": 1100}
+    suffix = {"inbox": "", "history": "#history", "office": "?view=office"}
     for view in args.views.split(","):
         height = args.height or default_h.get(view, 1000)
         out = os.path.join(args.out_dir, f"{args.prefix}{view}{'-mobile' if args.mobile else ''}{'-dark' if args.dark else ''}.png")
@@ -65,7 +66,7 @@ def main():
             if args.dark:
                 cmd.append("--force-dark-mode")
                 cmd.append("--blink-settings=preferredColorScheme=0")
-            cmd.append(f"{url}#{view}")
+            cmd.append(url + suffix.get(view, ""))
             subprocess.run(cmd, check=True, capture_output=True, timeout=120)
         print(out)
 

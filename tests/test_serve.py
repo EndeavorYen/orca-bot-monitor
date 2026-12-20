@@ -153,7 +153,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("no-store", headers["Cache-Control"])
         self.assertNotIn('http-equiv="refresh"', page)
-        for panel in ("panel-report", "panel-office", "panel-timeline"):
+        for panel in ("inbox", "panel-office", "panel-timeline"):  # the parts live mode swaps in
             self.assertIn(f'id="{panel}"', page)
         state = json.loads(html.unescape(re.search(r'id="live"[^>]*data-state="([^"]*)"', page).group(1)))
         self.assertEqual(state["version"], 1)

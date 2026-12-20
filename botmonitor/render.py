@@ -82,6 +82,7 @@ def signal_label(kind, t, th):
 
 
 def signal_why(sig, t, th):
+    """One-line reason for an act or warn signal (the page shows no info signals)."""
     k = sig["kind"]
     h = sig.get("idle_hours", 0)
     if k == "needs_you":
@@ -98,13 +99,7 @@ def signal_why(sig, t, th):
         return t["why_stale_planned"].format(d=f"{h / 24:.1f}")
     if k == "long_wait":
         return t["why_long_wait"].format(d=f"{h / 24:.1f}")
-    if k == "failed_run":
-        return t["why_failed_run"].format(n=sig.get("count", 1), h=th["failed_run_window_hours"])
-    if k == "watching":
-        return t["why_watching_schedule" if sig.get("how") == "schedule" else "why_watching_text"]
-    if k == "paused":
-        return t["why_paused"]
-    return t["why_run_in_flight"].format(n=sig.get("count", 1))
+    return t["why_failed_run"].format(n=sig.get("count", 1), h=th["failed_run_window_hours"])
 
 
 def tag(level, label, tip, icon=None, sm=False):
@@ -134,16 +129,6 @@ def _time(clock, at):
     return f'<time title="{e(clock.stamp(at)) if at else ""}">{e(clock.ago(at))}</time>'
 
 
-def _table(head, rows, t, cls="grid stack"):
-    return ('<div class="wrap"><table class="' + cls + '"><thead><tr>'
-            + "".join(f'<th scope="col"{" class=num" if k.startswith("#") else ""}>{e(t[k.lstrip("#")])}</th>' for k in head)
-            + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>")
-
-
-def _empty(text, ok=True):
-    return f'<p class="empty">{"✓ " if ok else ""}{e(text)}</p>'
-
-
 def _bot_order(bots):
     rank = {"act": 0, "warn": 1, "ok": 2}
     return sorted(bots, key=lambda b: (rank[b["level"]], -b["n_act"], -b["n_warn"], -b["open"], b["name"].lower()))
@@ -154,229 +139,161 @@ def blockers_text(blockers, t, limit=3):
     return "・".join(t[f"blks_{k}"].format(n=n) for k, n in parts[:limit])
 
 
-# ---------------------------------------------------------------- headline
+# ---------------------------------------------------------------- inbox (the default page)
+#
+# One question first: does anything need me? The answer is one large sentence,
+# then one card per thing, oldest wait first, each with one verb. Everything
+# else is folded away below.
 
-def render_headline(model, t):
+VERB = {"needs_you": "answer", "decided_idle": "nudge", "mutual_wait": "unblock"}
+TITLE_MAX = 120
+REASON_MAX = 200
+ITEM_COMMAND = "orca bot item show {n}"
+
+
+def _clip_text(text, n):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _work(ref, title):
+    """"task 12 · title", or just the ref when the title adds nothing (always the case when redacted)."""
+    if not title or title == ref:
+        return e(ref)
+    return f'{e(ref)} · {e(_clip_text(title, TITLE_MAX))}'
+
+
+def wait_start(sig, now):
+    """When the wait the card is about started: the decision for a nudge, the wait note for bots waiting on each other."""
+    if sig["kind"] == "decided_idle":
+        return now - sig["quiet_hours"] * HOUR_MS
+    if sig["kind"] == "mutual_wait":
+        return now - sig["wait_days"] * DAY_MS
+    return sig["at"] or now
+
+
+def action_items(model):
+    """Things that need the owner, oldest wait first."""
+    now = model["now"]
+    return sorted(model["act"], key=lambda s: (wait_start(s, now), s["bot"].lower(), str(s["ref"])))
+
+
+def _wait_span(ms, t):
+    h = max(0.0, ms / HOUR_MS)
+    if h < 1:
+        return t["min_fmt"].format(n=max(1, round(h * 60)))
+    return _span(h, t) if h >= 48 else t["h_fmt"].format(n=f"{h:.0f}" if h >= 10 else f"{h:.1f}")
+
+
+def card_reason(sig, t, th, redacted):
+    """One line. The owner's question when there is one; otherwise the structured why (never a wait note)."""
+    if sig["kind"] == "needs_you" and sig.get("note") and not redacted:
+        return _clip_text(sig["note"], REASON_MAX)
+    return signal_why(sig, t, th)
+
+
+def verb_button(sig, t, redacted):
+    verb = t["verb_" + VERB[sig["kind"]]]
+    work = sig["ref"]
+    if redacted:
+        return f'<span class="go off" tabindex="0" data-tip="{e(t["verb_hidden"])}">{e(verb)}</span>'
+    if sig.get("link"):
+        return (f'<a class="go" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'
+                f' aria-label="{e(t["verb_open"].format(verb=verb, w=work))}">{e(verb)} →</a>')
+    if sig.get("number") is None:
+        return f'<span class="go off">{e(verb)}</span>'
+    cmd = ITEM_COMMAND.format(n=int(sig["number"]))
+    return (f'<button type="button" class="go" data-copy="{e(cmd)}"'
+            f' data-copied="{e(t["copied"].format(cmd=cmd))}" data-copy-failed="{e(t["copy_failed"].format(cmd=cmd))}"'
+            f' aria-label="{e(t["verb_copy"].format(verb=verb, w=work))}">{e(verb)} →</button>')
+
+
+def render_answer(model, t, cards):
     tot = model["totals"]
-    act = model["act"]
-    items = []
-    mutual_seen = set()
-    for s in act:
-        if s["kind"] == "mutual_wait":
-            pair = (s["bot"], s["target"])
-            if pair in mutual_seen:
-                continue
-            mutual_seen.add(pair)
-            n = sum(1 for x in act if x["kind"] == "mutual_wait" and (x["bot"], x["target"]) == pair)
-            items.append(f'<li>{signal_tag("mutual_wait", t, model["thresholds"], sm=True)} '
-                         f'{e(t["hl_mutual"].format(a=pair[0], b=pair[1], n=n))}</li>')
-            continue
-        items.append(f'<li>{signal_tag(s["kind"], t, model["thresholds"], sm=True)} <b>{e(s["bot"])}</b> · '
-                     f'{work_cell(s["ref"], s["title"])}</li>')
-    shown = items[:6]
-    more = f'<li class="more">{e(t["hl_more"].format(n=len(items) - 6))}</li>' if len(items) > 6 else ""
-    act_line = (t["hl_act"].format(n=len(act)) if act else t["hl_act_none"])
-    warn_line = (t["hl_warn"].format(n=tot["warn"]) if tot["warn"] else t["hl_warn_none"])
-    bots_line = t["hl_bots"].format(working=tot["working_bots"], waiting=tot["waiting_bots"], idle=tot["idle_bots"])
-    return (
-        f'<section class="headline" aria-label="{e(t["hl_aria"])}">'
-        f'<div class="hl hl-act{" on" if act else ""}"><a href="#sec-act" data-goto="report">{e(act_line)}</a>'
-        + (f'<ul>{"".join(shown)}{more}</ul>' if shown else "") + '</div>'
-        f'<div class="hl hl-warn{" on" if tot["warn"] else ""}"><a href="#sec-warn" data-goto="report">{e(warn_line)}</a></div>'
-        f'<div class="hl hl-bots"><span>{e(bots_line)}</span></div>'
-        '</section>')
+    done = sum(len(b["done_today"]) for b in model["bots"])
+    if cards:
+        oldest = wait_start(cards[0], model["now"])
+        sub = t["answer_sub_act"].format(age=_wait_span(model["now"] - oldest, t), warn=tot["warn"], done=done)
+        return (f'<section class="answer act" aria-labelledby="answer"><h1 id="answer">{e(t("answer_act", n=len(cards)))}</h1>'
+                f'<p>{e(sub)}</p></section>')
+    return (f'<section class="answer calm" aria-labelledby="answer"><h1 id="answer">{e(t["answer_none"])}</h1>'
+            f'<p>{e(t["answer_sub_calm"].format(warn=tot["warn"], done=done))}</p></section>')
 
 
-# ---------------------------------------------------------------- report
-
-def _signal_rows(sigs, t, th, clock, with_level=False, note=False):
-    rows = []
-    for s in sigs:
-        note_html = ""
-        if note and s.get("note"):
-            note_html = f'<td class="note">{e(s["note"])}</td>'
-        elif note:
-            note_html = '<td class="note"></td>'
-        rows.append(
-            f'<tr><th scope="row">{e(s["bot"])}</th><td>{signal_tag(s["kind"], t, th)}</td>'
-            f'<td>{work_cell(s["ref"], s["title"])}</td><td>{e(signal_why(s, t, th))}</td>{note_html}'
-            f'<td>{_time(clock, s["at"])}</td></tr>')
-    return rows
-
-
-def render_act(model, t, clock):
-    th = model["thresholds"]
-    if not model["act"]:
-        return _empty(t["none_act"])
-    rows = _signal_rows(model["act"], t, th, clock, note=True)
-    return _table(["col_bot", "col_signal", "col_work", "col_why", "col_question", "col_last"], rows, t)
-
-
-def render_mutual(model, t):
-    if not model["mutual"]:
+def render_cards(model, t, clock, cards):
+    if not cards:
         return ""
+    th, red = model["thresholds"], model["redacted"]
     lis = []
-    for m in model["mutual"]:
-        d = max(x["wait_days"] for x in m["items"])
-        works = t["list_sep"].join(e(x["ref"]) for x in m["items"])
-        lis.append(f'<li><b>{e(m["from"])}</b> <span class="arrow" aria-label="{e(t["mutual_row"])}">→</span> '
-                   f'<b>{e(m["to"])}</b> {tag("act", t["sig_mutual_wait"], tip_for("mutual_wait", t, model["thresholds"]), "⇄", sm=True)}'
-                   f'<div class="sub2">{works} · {e(t["mutual_note"].format(n=len(m["items"]), d=d, b=m["to"]))}</div></li>')
-    return f'<h3 class="h3">{e(t["mutual_h"])}</h3><ul class="mutual">{"".join(lis)}</ul>'
+    for i, s in enumerate(cards):
+        who = e(s["bot"]) + (f' → {e(s["target"])}' if s.get("target") else "")
+        since = wait_start(s, model["now"])
+        lis.append(
+            f'<li class="act-card{" first" if i == 0 else ""}"><div class="body">'
+            f'<span class="kind">{e(signal_label(s["kind"], t, th))} · '
+            f'<time title="{e(clock.stamp(since))}">{e(clock.ago(since))}</time></span>'
+            f'<span class="title">{_work(s["ref"], s["title"])} <span class="who">· {who}</span></span>'
+            f'<span class="why">{e(card_reason(s, t, th, red))}</span></div>'
+            f'{verb_button(s, t, red)}<span class="copied" role="status" aria-live="polite" hidden></span></li>')
+    return f'<ol class="acts" aria-label="{e(t["acts_aria"])}">{"".join(lis)}</ol>'
 
 
-def render_warn(model, t, clock):
+def _fold(key, title, body, open_=False):
+    return (f'<details class="fold" id="sec-{key}"{" open" if open_ else ""}><summary>{e(title)}</summary>'
+            f'{body}</details>')
+
+
+def render_attention(model, t, clock):
+    sigs = model["warn"]
+    if not sigs:
+        return ""
     th = model["thresholds"]
-    body = (_table(["col_bot", "col_signal", "col_work", "col_why", "col_last"],
-                   _signal_rows(model["warn"], t, th, clock), t)
-            if model["warn"] else _empty(t["none_warn"]))
-    return body + render_mutual(model, t)
+    rows = "".join(
+        f'<li><span class="t"><b>{e(s["bot"])}</b> · {_work(s["ref"], s["title"])}'
+        f'<small>{e(signal_why(s, t, th))}</small></span><span class="m">{_time(clock, s["at"])}</span></li>'
+        for s in sigs)
+    return _fold("attention", t("sec_attention", n=len(sigs)), f'<ul class="rows">{rows}</ul>')
 
 
-def render_blockers(model, t, clock):
-    total = sum(model["blockers"].values()) or 1
-    segs, keys = [], []
-    for k in BLOCKERS:
-        n = model["blockers"][k]
-        if not n:
-            continue
-        pct = n / total * 100
-        label = f'{t["blk_" + k]} {n}'
-        segs.append(f'<span class="seg-{k}" style="width:{pct:.2f}%" tabindex="0" data-tip="{e(label + " · " + t["tip_blk_" + k])}">'
-                    f'{e(str(n)) if pct > 4 else ""}</span>')
-    legend = "".join(
-        f'<li><span class="sw seg-{k}" aria-hidden="true">{BLOCKER_ICON[k]}</span>{e(t["blk_" + k])} <b>{model["blockers"][k]}</b></li>'
-        for k in BLOCKERS)
-    groups = []
-    for k in BLOCKERS:
-        rows = [o for o in model["blocked_items"] if o["blocker"] == k]
-        if not rows:
-            continue
-        lis = []
-        for o in rows:
-            extra = f' · {e(t["blk_waiting_on"].format(b=o["blocker_bot"]))}' if o.get("blocker_bot") else ""
-            if o.get("paused"):
-                extra += f' · {e(t["sig_paused"])}'
-            note = f'<div class="sub2">{e(o["note"])}</div>' if o.get("note") else ""
-            lis.append(f'<li><b>{e(o["bot"])}</b> · {work_cell(o["ref"], o["title"])}{extra} · '
-                       f'<span class="muted">{e(clock.ago(o["at"]))}</span>{note}</li>')
-        groups.append(f'<details class="blk"><summary><span class="sw seg-{k}" aria-hidden="true">{BLOCKER_ICON[k]}</span>'
-                      f'{e(t["blk_" + k])} ({len(rows)})</summary><ul>{"".join(lis)}</ul></details>')
-    b = model["wait_buckets"]
-    buckets = "".join(
-        f'<div class="bucket b-{k}"><b>{b[k]}</b><span>{e(t[lab])}</span></div>'
-        for k, lab in (("lt1", "wait_lt1"), ("d1_3", "wait_1_3"), ("gt3", "wait_gt3")))
-    longest = "".join(
-        f'<li><b>{e(o["bot"])}</b> · {work_cell(o["ref"], o["title"])} · '
-        f'<span class="muted">{e(t["days_fmt"].format(d=f"{(model["now"] - o["wait_since"]) / DAY_MS:.1f}"))}</span></li>'
-        for o in model["longest_waits"])
-    return (f'<div class="panelbox"><div class="stackbar" role="img" aria-label="{e(" · ".join(t["blk_" + k] + " " + str(model["blockers"][k]) for k in BLOCKERS))}">'
-            f'{"".join(segs)}</div><ul class="blk-legend">{legend}</ul>{"".join(groups)}</div>'
-            f'<h3 class="h3">{e(t["waits_h"])}</h3><div class="buckets">{buckets}</div>'
-            + (f'<h3 class="h3">{e(t["longest_h"])}</h3><ol class="longest">{longest}</ol>' if longest else ""))
+def render_done(model, t, clock):
+    done = sorted(((b["name"], d) for b in model["bots"] for d in b["done_today"]), key=lambda x: -x[1]["at"])
+    if not done:
+        return ""
+    rows = "".join(
+        f'<li><span class="t"><b>{e(name)}</b> · {_work(d["ref"], d["title"])}</span>'
+        f'<span class="m">{_time(clock, d["at"])}</span></li>' for name, d in done)
+    return _fold("done", t("sec_done", n=len(done)), f'<ul class="rows">{rows}</ul>')
 
 
-def render_trend(model, t, clock):
-    tr = model["trend"]
-    n = len(tr["days"])
-    W, H, L, R, T, B = 960, 240, 34, 14, 14, 26
-    top = max(tr["created"] + tr["done"] + [1])
-    step = 5 if top <= 25 else 10 if top <= 60 else 20 if top <= 120 else 50
-    ymax = ((top + step - 1) // step) * step
-    x = lambda i: L + (W - L - R) * (i / max(1, n - 1))
-    y = lambda v: T + (H - T - B) * (1 - v / ymax)
-    grid = "".join(f'<line x1="{L}" x2="{W - R}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="g"/>'
-                   f'<text x="{L - 6}" y="{y(v) + 4:.1f}" class="yl">{v}</text>' for v in range(0, ymax + 1, step))
-    xl = "".join(f'<text x="{x(i):.1f}" y="{H - 8}" class="xl">{e(clock.day(d))}</text>'
-                 for i, d in enumerate(tr["days"]) if i % 2 == (n - 1) % 2)
-
-    def line(vals, cls):
-        pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals))
-        dots = "".join(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="3" class="{cls}"/>' for i, v in enumerate(vals))
-        return f'<polyline points="{pts}" class="{cls}" fill="none"/>{dots}'
-
-    svg = (f'<svg class="trend" viewBox="0 0 {W} {H}" role="img" aria-label="{e(t["trend_aria"])}">{grid}{xl}'
-           f'{line(tr["created"], "l-created")}{line(tr["done"], "l-done")}</svg>')
-    legend = (f'<ul class="trend-legend"><li><span class="ln l-created" aria-hidden="true"></span>{e(t["trend_created"])}</li>'
-              f'<li><span class="ln l-done" aria-hidden="true"></span>{e(t["trend_done"])}</li>'
-              f'<li class="open-now">{e(t["trend_open"].format(n=model["totals"]["open"]))}</li></ul>')
-    nums = "".join(f'<tr><th scope="row">{e(clock.day(d))}</th><td class="num">{c}</td><td class="num">{dn}</td></tr>'
-                   for d, c, dn in zip(tr["days"], tr["created"], tr["done"]))
-    numbers = (f'<details class="nums"><summary>{e(t["trend_numbers"])}</summary><div class="wrap"><table class="grid mini"><thead><tr>'
-               f'<th scope="col">{e(t["col_day"])}</th><th scope="col" class="num">{e(t["trend_created"])}</th>'
-               f'<th scope="col" class="num">{e(t["trend_done"])}</th></tr></thead><tbody>{nums}</tbody></table></div></details>')
-
-    def change(a, b):
-        d = a - b
-        if d > 0:
-            return f'<span class="up">▲ {d}</span>'
-        if d < 0:
-            return f'<span class="down">▼ {-d}</span>'
-        return '<span class="muted">＝</span>'
-
-    bots = sorted(model["bots"], key=lambda b: b["name"].lower())
-    tw = sum(b["done7"] for b in bots)
-    lw = sum(b["done_prev7"] for b in bots)
-    rows = [f'<tr class="team"><th scope="row">{e(t["team"])}</th><td class="num">{tw}</td><td class="num">{lw}</td><td class="num">{change(tw, lw)}</td></tr>']
-    rows += [f'<tr><th scope="row">{e(b["name"])}</th><td class="num">{b["done7"]}</td><td class="num">{b["done_prev7"]}</td>'
-             f'<td class="num">{change(b["done7"], b["done_prev7"])}</td></tr>' for b in bots]
-    week = (f'<h3 class="h3">{e(t["week_h"])}</h3><p class="hint">{e(t["week_note"])}</p>'
-            + _table(["col_bot", "#col_this_week", "#col_last_week", "#col_change"], rows, t, cls="grid mini"))
-    return f'<div class="panelbox">{legend}{svg}{numbers}</div>{week}'
+def team_state(b):
+    if b["level"] in ("act", "warn"):
+        return b["level"]
+    return b["mode"]
 
 
-def render_overview(model, t, clock):
-    th = model["thresholds"]
-    rows = []
-    for b in _bot_order(model["bots"]):
-        c = b["counts"]
-        n = b["n_act"] if b["level"] == "act" else b["n_warn"] if b["level"] == "warn" else None
-        state = level_tag(b["level"], t, n)
-        blk = blockers_text(b["blockers"], t)
-        state += f'<div class="sub2">{e(blk)}</div>' if blk else ""
-        paused = f' {tag("info", t["paused"], t["paused"], "Ⅱ", sm=True)}' if b["paused"] else ""
-        failed = f'<div class="sub2 bad-text">{e(t["checks_failed"].format(n=b["failed24"]))}</div>' if b["failed24"] else ""
-        rows.append(
-            f'<tr><th scope="row">{e(b["name"])}{paused}</th><td>{state}</td>'
-            f'<td class="num">{c["in_progress"]}</td><td class="num">{c["waiting"]}</td>'
-            f'<td class="num">{c["needs_you"]}</td><td class="num">{c["planned"]}</td>'
-            f'<td class="num">{b["workers"]}</td><td class="num">{len(b["done_today"])} / {b["done7"]}</td>'
-            f'<td>{e(t["checks_fmt"].format(ok=b["ran24"], skip=b["skipped24"]))}{failed}</td>'
-            f'<td>{_time(clock, b["last"])}</td></tr>')
-    head = ["col_bot", "col_state", "#col_inprog", "#col_waiting", "#col_needs", "#col_planned", "#col_helpers",
-            "#col_done", "col_checks", "col_last"]
-    return _table(head, rows, t, cls="grid")
+def render_team(model, t, clock):
+    bots = _bot_order(model["bots"])
+    if not bots:
+        return _fold("team", t["sec_team"], f'<p class="none">{e(t["team_empty"])}</p>', open_=True)
+    lis = []
+    for b in bots:
+        st = team_state(b)
+        doing = _doing(b, t) or t["team_none"]
+        paused = f'{e(t["paused"])} · ' if b["paused"] else ""
+        lis.append(
+            f'<li class="bot"><b>{e(b["name"])}</b> <span class="st st-{st}">{e(t["st_" + st])}</span>'
+            f'<span class="bnow">{paused}{e(_clip_text(doing, TITLE_MAX))}</span>'
+            f'<span class="m">{e(t["team_counts"].format(n=b["open"], done=len(b["done_today"])))} · '
+            f'{_time(clock, b["last"])}</span></li>')
+    return _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>')
 
 
-def render_info(model, t, clock):
-    if not model["info"]:
-        return _empty(t["none_info"], ok=False)
-    return _table(["col_bot", "col_signal", "col_work", "col_why", "col_last"],
-                  _signal_rows(model["info"], t, model["thresholds"], clock), t)
-
-
-def render_how(model, t):
-    th = model["thresholds"]
-    kinds = list(SIGNALS)
-    lis = [t["how_levels"], t["how_headline"]]
-    lis += [f'{signal_label(k, t, th)}: {tip_for(k, t, th)}' for k in kinds]
-    lis += [t["how_decided"], t["how_paused"], t["how_watching"], t["how_mutual"], t["how_blockers"],
-            t["how_runs"], t["how_trend"], t["how_counts"]]
-    return f'<details class="how" id="sec-how"><summary>{e(t["sec_how"])}</summary><ul>{"".join(f"<li>{e(x)}</li>" for x in lis)}</ul></details>'
-
-
-def render_report(model, t, clock):
-    def sec(key, title, body, extra=""):
-        return f'<section class="sec" id="sec-{key}"><h2>{e(title)}{extra}</h2>{body}</section>'
-    act_n = f' <span class="count act">{len(model["act"])}</span>' if model["act"] else ""
-    warn_n = f' <span class="count warn">{len(model["warn"])}</span>' if model["warn"] else ""
-    return (sec("act", t["sec_act"], render_act(model, t, clock), act_n)
-            + sec("warn", t["sec_warn"], render_warn(model, t, clock), warn_n)
-            + sec("blockers", t["sec_blockers"], render_blockers(model, t, clock))
-            + sec("trend", t["sec_trend"], render_trend(model, t, clock))
-            + sec("overview", t["sec_overview"], render_overview(model, t, clock))
-            + sec("info", t["sec_info"], render_info(model, t, clock))
-            + render_how(model, t))
+def render_inbox(model, t, clock):
+    cards = action_items(model)
+    return (render_answer(model, t, cards) + render_cards(model, t, clock, cards)
+            + render_attention(model, t, clock) + render_done(model, t, clock) + render_team(model, t, clock)
+            + f'<footer class="foot"><p>{e(t["footer_how"])}</p>'
+              f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p></footer>')
 
 
 # ---------------------------------------------------------------- office
@@ -633,22 +550,21 @@ def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
     if demo:
         notes.append(t["demo"])
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh and not live else ""
-    tabs = [("report", t["tab_report"]), ("office", t["tab_office"]), ("timeline", t["tab_timeline"])]
-    tab_html = "".join(
-        f'<button type="button" role="tab" id="tab-{k}" aria-controls="panel-{k}" data-tab="{k}"'
-        f' aria-selected="{"true" if i == 0 else "false"}">{e(label)}</button>' for i, (k, label) in enumerate(tabs))
-    panels = (
-        f'<section role="tabpanel" id="panel-report" aria-labelledby="tab-report" class="panel">{render_report(model, t, clock)}</section>'
-        f'<section role="tabpanel" id="panel-office" aria-labelledby="tab-office" class="panel">{render_office(model, t, clock)}</section>'
-        f'<section role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" class="panel">{render_timeline(model, t, clock)}</section>')
+    # Office (?view=office, an easter egg) and History (the footer link) keep
+    # their old render for now; neither is in the navigation.
+    back = f'<p class="back"><a href="#" data-view-to="inbox">← {e(t["view_back"])}</a></p>'
+    office_back = f'<p class="back"><a href="?" data-view-to="inbox">← {e(t["view_back"])}</a></p>'
+    alt = (f'<section id="office" class="alt" aria-labelledby="h-office">{office_back}'
+           f'<h2 id="h-office">{e(t["tab_office"])}</h2><div id="panel-office">{render_office(model, t, clock)}</div></section>'
+           f'<section id="history" class="alt" aria-labelledby="h-history">{back}'
+           f'<h2 id="h-history">{e(t["footer_history"])}</h2><div id="panel-timeline">{render_timeline(model, t, clock)}</div></section>')
     return (
         f'<!DOCTYPE html><html lang="{t["html_lang"]}"><head><meta charset="utf-8">{meta}'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="color-scheme" content="light dark"><title>{e(title)}</title>'
         f'<style>{_asset("style.css")}</style>{switch_css}</head><body>'
-        f'<header class="top"><div class="titles">{switch}<h1>{e(title)}</h1>'
-        f'<p class="sub">{e(" · ".join(notes))}</p></div>{render_headline(model, t)}</header>'
+        f'<header class="top"><div class="titles">{switch}<p class="team">{e(title)}</p>'
+        f'<p class="sub">{e(" · ".join(notes))}</p></div></header>'
         f'{render_live_bar(t, live) if live else ""}'
-        f'<nav class="tabs" role="tablist">{tab_html}</nav>'
-        f'<main>{panels}</main><div id="tip" role="status" hidden></div>'
+        f'<main id="inbox">{render_inbox(model, t, clock)}</main>{alt}<div id="tip" role="status" hidden></div>'
         f'{switch_js}<script>{_asset("app.js")}</script></body></html>')

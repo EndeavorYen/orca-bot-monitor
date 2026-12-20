@@ -9,36 +9,16 @@
   }
   function each(sel, fn, scope) { Array.prototype.forEach.call((scope || document).querySelectorAll(sel), fn); }
 
-  // Tabs: URL hash wins, then the last tab used, then the first tab.
-  var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-tab]"));
-  function show(name, remember) {
-    if (!tabs.length) return;
-    var found = tabs.some(function (t) { return t.dataset.tab === name; });
-    if (!found) name = tabs[0].dataset.tab;
-    tabs.forEach(function (t) {
-      var on = t.dataset.tab === name;
-      t.setAttribute("aria-selected", on ? "true" : "false");
-      t.tabIndex = on ? 0 : -1;
-      document.getElementById("panel-" + t.dataset.tab).classList.toggle("active", on);
-    });
-    if (remember) store("obm.tab", name);
+  // Views. The inbox is the page; History (#history, the footer link) and
+  // Office (?view=office, an easter egg) replace it until "back" is used.
+  function view() {
+    var name = location.hash === "#history" ? "history"
+      : /[?&]view=office(?:&|$)/.test(location.search) ? "office" : "inbox";
+    root.setAttribute("data-view", name);
     hideTip();
   }
-  tabs.forEach(function (t, i) {
-    t.addEventListener("click", function () {
-      show(t.dataset.tab, true);
-      if (history.replaceState) history.replaceState(null, "", "#" + t.dataset.tab);
-    });
-    t.addEventListener("keydown", function (ev) {
-      var d = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
-      if (!d) return;
-      var next = tabs[(i + d + tabs.length) % tabs.length];
-      next.click();
-      next.focus();
-    });
-  });
   var hash = (location.hash || "").replace("#", "").split("&");
-  show(hash[0] || store("obm.tab") || "report", !!hash[0]);
+  window.addEventListener("hashchange", function () { view(); window.scrollTo(0, 0); });
 
   // Timeline range: 24h or 7d, remembered too.
   var panel = document.getElementById("panel-timeline");
@@ -68,15 +48,6 @@
         });
       }
     }
-    // Headline links jump to the report section.
-    each("[data-goto]", function (a) {
-      a.addEventListener("click", function (ev) {
-        ev.preventDefault();
-        show(a.dataset.goto, true);
-        var target = document.querySelector(a.getAttribute("href"));
-        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    });
   }
   if (panel) {
     panel.addEventListener("click", function (ev) {
@@ -101,6 +72,7 @@
     tip.style.top = y + "px";
   }
   function hideTip() { if (tip) { tip.hidden = true; pinned = null; } }
+  view();
   wire();
   function mark(target) { return target && target.closest ? target.closest(".tl .bar, .tl .run, .tl .ev, [data-tip]") : null; }
   document.addEventListener("pointerover", function (ev) {
@@ -118,8 +90,41 @@
     if (mark(ev.target) && !pinned) tip.hidden = true;
   });
 
+  // Verb buttons without a link copy the Orca command and say so on the card.
+  function copyText(value) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(value);
+    return new Promise(function (ok, fail) {
+      var area = document.createElement("textarea");
+      area.value = value;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (err) { done = false; }
+      document.body.removeChild(area);
+      if (done) ok(); else fail(new Error("copy"));
+    });
+  }
+  function copied(btn, good) {
+    var card = btn.closest(".act-card");
+    var note = card && card.querySelector(".copied");
+    if (!note) return;
+    note.textContent = btn.getAttribute(good ? "data-copied" : "data-copy-failed");
+    note.classList.toggle("bad", !good);
+    note.hidden = false;
+    clearTimeout(note._t);
+    if (good) note._t = setTimeout(function () { note.hidden = true; }, 4000);
+  }
+
   // Office desks: tap toggles the card (hover and focus work through CSS).
   document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest("button[data-copy]") : null;
+    if (btn) {
+      copyText(btn.getAttribute("data-copy")).then(function () { copied(btn, true); }, function () { copied(btn, false); });
+      return;
+    }
     var m = mark(ev.target);
     if (m) {
       if (pinned === m) { hideTip(); } else { place(m); pinned = m; }
@@ -152,7 +157,7 @@
   var offline = false;
   var pollMs = Math.max(2, +live.dataset.poll || 10) * 1000;
   var timer = null, busy = false;
-  var PARTS = ["header.top", "#panel-report", "#panel-office", "#panel-timeline"];
+  var PARTS = ["header.top", "#inbox", "#panel-office", "#panel-timeline"];
 
   function clean(m) { return String(m).replace(/[\s.。]+$/, ""); }
   function fmt(s, vars) { return s.replace(/\{(\w+)\}/g, function (m, k) { return k in vars ? vars[k] : m; }); }
