@@ -12,12 +12,16 @@ Every free-text string that comes from Orca (item titles, wait notes, owner
 questions, run errors, automation and worker names) passes through
 ``Redactor``. With ``redact=True`` those strings are replaced by neutral
 stand-ins before anything reaches the renderer, so the HTML cannot leak them.
+
+The model holds no UI wording: labels such as "task 12" are ``Ref`` values (a
+string-table key and a number) that the renderer words in the page language,
+so one Orca read can be rendered in every language.
 """
 import datetime
 from collections import Counter
 
 from . import history, rules
-from .i18n import strings
+from .i18n import Ref
 
 HOUR_MS = 3600 * 1000
 DAY_MS = 24 * HOUR_MS
@@ -48,19 +52,18 @@ POSES = ("hand_raised", "stuck", "sleeping", "typing", "waiting", "thinking", "a
 class Redactor:
     """Replaces Orca free text with stand-ins when enabled."""
 
-    def __init__(self, enabled, t):
+    def __init__(self, enabled):
         self.enabled = enabled
-        self.t = t
         self._items = {}
         self._autos = {}
 
     def item_ref(self, item):
         if not self.enabled:
-            return self.t["item_ref"].format(n=item.get("number", "?"))
+            return Ref("item_ref", item.get("number", "?"))
         uid = item.get("uid") or id(item)
         if uid not in self._items:
             self._items[uid] = len(self._items) + 1
-        return self.t["item_ref_redacted"].format(n=self._items[uid])
+        return Ref("item_ref_redacted", self._items[uid])
 
     def item_title(self, item):
         return self.item_ref(item) if self.enabled else (item.get("title") or "")
@@ -70,7 +73,7 @@ class Redactor:
             return name or ""
         if auto_id not in self._autos:
             self._autos[auto_id] = len(self._autos) + 1
-        return self.t["schedule_ref_redacted"].format(n=self._autos[auto_id])
+        return Ref("schedule_ref_redacted", self._autos[auto_id])
 
     def text(self, value):
         """Free text (wait notes, questions, errors, worker titles)."""
@@ -139,8 +142,7 @@ def _human_re(cfg):
 def analyze(snap, cfg, redact=False):
     now = snap["now"]
     th = cfg["thresholds"]
-    t = strings(cfg.get("language") or "en")
-    red = Redactor(redact, t)
+    red = Redactor(redact)
     tz = _tz(snap.get("timezone") or cfg.get("timezone"))
     events = snap.get("events") or {}
     ref_events = snap.get("ref_events") or {}
@@ -149,7 +151,7 @@ def analyze(snap, cfg, redact=False):
 
     autos = {a.get("id"): a for a in snap.get("automations") or []}
     auto_bot = {aid: ((a.get("bot") or {}).get("botId")) for aid, a in autos.items()}
-    ctx = {"now": now, "th": th, "cfg": cfg, "t": t, "red": red, "events": events, "ref_events": ref_events,
+    ctx = {"now": now, "th": th, "cfg": cfg, "red": red, "events": events, "ref_events": ref_events,
            "names": names, "humans": humans, "autos": autos, "auto_bot": auto_bot,
            "live": set(cfg["live_dispatch_states"]), "today": _day_start(now, tz)}
 
@@ -247,7 +249,7 @@ def _blocker(item, wait_text, bot_name, ctx):
 
 
 def _analyze_bot(bot, items, snap, ctx):
-    now, th, red, t = ctx["now"], ctx["th"], ctx["red"], ctx["t"]
+    now, th, red = ctx["now"], ctx["th"], ctx["red"]
     live_states = ctx["live"]
     open_items = [i for i in items if i.get("status") in OPEN]
     counts = Counter(i["status"] for i in open_items)
@@ -416,7 +418,7 @@ def _mutual_waits(bots, snap, all_items, ctx):
     item number and no shared MR/issue code in title, wait note or
     description. Only after A has waited longer than ``mutual_wait_hours``,
     so B gets time to pick the work up."""
-    now, th, t = ctx["now"], ctx["th"], ctx["t"]
+    now, th = ctx["now"], ctx["th"]
     by_name = {b["name"]: b for b in bots}
     open_by_bot = {b["name"]: [i for i in all_items[b["id"]] if i.get("status") in OPEN] for b in bots}
     pairs = {}
@@ -445,7 +447,6 @@ def _mutual_waits(bots, snap, all_items, ctx):
 
 
 def _finish_bot(b, ctx):
-    t = ctx["t"]
     for row in b["open_items"]:
         row.pop("_item", None)
         row.pop("_wait_text", None)

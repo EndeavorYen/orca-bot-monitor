@@ -94,13 +94,17 @@ You need Python 3.9 or newer and the Orca CLI. The CLI command is taken from `$O
 
 ```
 python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
-                   [--redact] [--demo] [--lang en|zh-TW] [--dump-snapshot FILE]
+                   [--redact] [--demo] [--lang en|zh-TW|pseudo] [--dump-snapshot FILE]
                    [--serve [--port 8765] [--ttl 30] [--no-browser]]
 ```
 
 - `--refresh N` makes the page reload itself every N seconds. `0` turns this off. The default comes from the config (300).
 - `--redact` replaces task titles with `task #1`, `task #2` (`工作 #1` in Chinese) and so on, replaces schedule names with `schedule #1` and so on, and drops wait notes, owner questions, run errors and helper titles. Bot names, numbers and timings stay. Use it when you want to share a screenshot.
 - `--demo` renders `demo/snapshot.json`. Demo mode never calls Orca and never reads `config.local.json`.
+- `--lang` sets the default language. Every run also writes the other language next to `--out` (`out/index.zh-TW.html` beside an English `out/index.html`, or `out/index.en.html` beside a Chinese one); the link at the top right of the page switches between them and is labelled in the other language ("中文" on the English page, "English" on the Chinese one).
+- Which language opens. **Static files:** each file shows its own language, so a single shared file always reads as it says; `?lang=` opens the other file, and after a reader clicks the switch the files follow that choice (kept in the browser). The browser language is never used for static files. **Live mode:** `?lang=`, then the reader's last click on the switch (a cookie), then `language` in the config, then the browser language (any Chinese opens zh-TW, anything else English).
+- `language` in the config may be written `en`, `EN`, `zh-TW`, `zh_TW`, `zh-tw` or `zh`. Anything else prints one warning and uses the default.
+- `--lang pseudo` (or `?lang=pseudo` in live mode) is a test language for layout and missing strings: English about 40% longer, accented and in brackets. Plain English on that page is text that skipped the string table.
 
 ## Configuration
 
@@ -111,7 +115,7 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 | `bots` | `null` | bot names to show; `null` asks `orca bot list` |
 | `exclude_bots` | `[]` | bot names to hide |
 | `title` | `null` | page title |
-| `language` | `"en"` | `"en"` or `"zh-TW"` |
+| `language` | `null` | `"en"` or `"zh-TW"`; `null` writes English first for static files and follows the browser in live mode |
 | `timezone` | `null` | IANA zone for times; `null` uses the machine's zone |
 | `orca_command` | `null` | path to the Orca CLI |
 | `refresh_seconds` | `300` | auto-reload interval |
@@ -134,6 +138,7 @@ This starts a small web server on `http://127.0.0.1:8765/` (this machine only) a
 - **A cap on Orca reads.** One read is reused for `--ttl` seconds (default 30, minimum 5), however many tabs are open; requests that arrive during a read wait for that same read. So the data on screen is at most about `ttl` + 10 seconds plus one read old (about 45 seconds with the defaults), and Orca is read at most once every 30 seconds.
 - **Failures do not break the page.** If a read fails, the page keeps the last good data and shows the error and its time next to the age; a failed read also waits `ttl` before the next try. If the server itself stops, the page says so and keeps the last data. Before the first successful read you see a short "could not read Orca yet" page that retries by itself.
 - **Safe defaults.** The server binds to 127.0.0.1 only and answers only requests addressed to `127.0.0.1` or `localhost`. It still never writes to Orca. If port 8765 is taken by another running monitor, it opens that one instead of starting a second; if it is taken by something else, a free port is used.
+- **Both languages from one read.** Every page lives at `/en/`, `/zh-TW/` (or `/pseudo/`). `/` redirects there, choosing `?lang=`, then your last click on the switch, then the config language, then the browser's; `/zh-TW` without the slash redirects too. The server keeps the read data, not a finished page, and words it per language, so switching language never reads Orca again.
 - All the usual options apply: `--config`, `--lang`, `--redact`, `--demo` (try `python3 monitor.py --serve --demo`). `--out` and `--refresh` are not used in this mode.
 
 `monitor-serve.cmd` runs `py -3 monitor.py --serve` (or `python` when the `py` launcher is missing) from the repository folder, and passes extra options through, for example `monitor-serve.cmd --lang zh-TW`. To put it on the desktop, right-click it and choose *Send to > Desktop (create shortcut)*.
@@ -189,12 +194,14 @@ python3 scripts/privacy_check.py --commits
 - **辦公室**：每桌一句「正在做：某工作」；只有 Waiting 的 bot 是「等回覆」姿勢；頭上綠黃紅燈；只有要你處理才舉手加紅框；沒工作的 bot 只在休息區；點桌子看今天完成什麼。
 - **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
 - **Windows**：把本文的 `python3` 換成 `python`（或 `py`）。Orca 的輸出一律以 UTF-8 讀取，系統碼頁是 cp950 也能正常執行，不需要設 `PYTHONUTF8=1` 或 `chcp 65001`。
-- **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 顯示中文介面；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
+- **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 預設顯示中文介面（也接受 `zh_TW`、`zh-tw`、`zh`、`EN` 等寫法；不認得的值會印一行警告並用預設語言）；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
+- **語言切換**：每次執行都會同時產生兩種語言，`--out` 是預設語言，另一種放在旁邊（例如英文的 `out/index.html` 旁邊是 `out/index.zh-TW.html`）。頁面右上角的按鈕用另一種語言標示（中文頁顯示「English」、英文頁顯示「中文」）。開哪一種語言：**靜態檔**每個檔案顯示它自己的語言（只分享一個檔案也不會被轉走），`?lang=` 會開另一個檔案，按過切換鈕之後才會跟著那次選擇（存在瀏覽器）；靜態檔不看瀏覽器語言。**即時模式**的順序是 `?lang=` → 上次按切換鈕的選擇（cookie）→ 設定檔 `language` → 瀏覽器語言。`--lang pseudo`（即時模式用 `?lang=pseudo`）是測試用的假語言：英文加長約 40%、加重音符號與括號，頁面上沒被括號包住的英文就是沒走字串表的寫死文字。
 - **即時模式（建議）**：執行 `python monitor.py --serve`，或在 Windows 上雙擊 `monitor-serve.cmd`。它會在本機 `http://127.0.0.1:8765/` 開一個小伺服器（只綁 127.0.0.1，外部連不到）並自動打開瀏覽器，不需要 Orca 排程、Windows 排程或開機常駐服務；關掉視窗或按 Ctrl+C 就停止。
   - 頁面開著時每 10 秒向伺服器要新資料，只替換內容、不整頁重新載入，目前的分頁、24 小時／7 天選擇和展開的清單都會保留。頁首下方會顯示「資料是 N 秒前讀的」。
   - 沒人看就不跑：只有頁面來要資料時才讀 Orca；分頁被縮小或切到背景就停止詢問，切回來立刻更新。
   - 讀 Orca 有上限：同一份資料在 `--ttl` 秒內（預設 30，最少 5）重用，開幾個分頁都一樣；讀取進行中的其他請求會等同一次結果。所以畫面上的資料最多約舊 `ttl` + 10 秒再加一次讀取時間（預設約 45 秒），Orca 最多每 30 秒讀一次。
   - 失敗不會整頁壞掉：讀 Orca 失敗時保留上一份資料，並顯示錯誤與發生時間；失敗後一樣等 `ttl` 秒才重試。伺服器本身停掉時，頁面也會提示並保留最後的資料。第一次就讀不到時，會先顯示「還讀不到 Orca」的頁面並自動重試。
+  - 兩種語言共用同一次讀取：頁面一律在 `/en/`、`/zh-TW/`（或 `/pseudo/`），`/` 與 `?lang=` 會轉過去，`/zh-TW` 少了斜線也會轉；伺服器快取的是讀到的資料而不是做好的頁面，切換語言不會多讀 Orca。
   - 一樣不寫入 Orca。8765 埠被另一個監控頁占用時，會直接打開那一個而不是再開一個；被其他程式占用時改用空的埠。`--config`、`--lang`、`--redact`、`--demo` 照常可用（可以先試 `python monitor.py --serve --demo`）；此模式不使用 `--out` 與 `--refresh`。
   - 想放到桌面：在 `monitor-serve.cmd` 上按右鍵 →「傳送到 → 桌面（建立捷徑）」。額外參數可以直接接在後面，例如 `monitor-serve.cmd --lang zh-TW`。
 - **排程（靜態檔，原本的用法仍可用）**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，不會叫醒 agent，也不花 token。

@@ -1,4 +1,13 @@
-"""UI strings. Set "language" in the config to "en" or "zh-TW".
+"""UI strings and language choice. Set "language" in the config to "en" or "zh-TW".
+
+Every visible word comes from ``STRINGS``; nothing falls back to another
+language, so a missing key raises instead of showing English on a Chinese page.
+A key may have count forms: ``"key.one"`` and ``"key.other"``, picked by
+``t("key", n=...)``; Chinese only needs ``"key.other"``.
+
+``?lang=pseudo`` is a test language: English made about 40% longer, with every
+letter accented and each string in brackets. Plain English on that page is a
+hard-coded string that skipped this table.
 
 Wording rule: plain words only. No worker, dispatch, precheck, lane or ids
 in anything a reader sees; a running agent session is a "helper" (分身) and
@@ -8,12 +17,13 @@ an Orca item is a "task" (工作).
 STRINGS = {
     "en": {
         "html_lang": "en", "default_title": "Bot team monitor",
+        "lang_name": "English", "lang_switch": "Language", "list_sep": ", ",
         "item_ref": "task {n}", "item_ref_redacted": "task #{n}", "schedule_ref_redacted": "schedule #{n}",
         "tab_report": "Report", "tab_office": "Office", "tab_timeline": "Timeline",
         "generated": "Updated {time}",
-        "source": "Read-only view of the bots' tasks and scheduled checks.",
-        "redacted": "Redacted: task titles and notes are hidden.",
-        "demo": "Demo data.",
+        "source": "Read-only view of the bots' tasks and scheduled checks",
+        "redacted": "Redacted: task titles and notes are hidden",
+        "demo": "Demo data",
         # live mode (--serve)
         "live_age": "Data read {age} ago",
         "live_sec": "{n} s", "live_min": "{n} min",
@@ -32,10 +42,9 @@ STRINGS = {
         "hl_aria": "Summary",
         "hl_mutual": "{a} is waiting on {b}, who has not picked it up ({n})",
         # levels
-        "lvl_act": "Act", "lvl_warn": "Watch", "lvl_info": "FYI", "lvl_ok": "On track",
+        "lvl_act": "Act", "lvl_warn": "Watch", "lvl_ok": "On track",
         "tip_lvl_act": "Red: you need to do something (answer, decide, or nudge a bot).",
         "tip_lvl_warn": "Yellow: a bot looks stuck. Worth a look, but nobody is waiting on you.",
-        "tip_lvl_info": "Grey: this would have looked bad, but a rule says it is fine (still running, watched on purpose, or paused by you).",
         "tip_lvl_ok": "No red or yellow signal for this bot.",
         # sections
         "sec_act": "For you",
@@ -51,7 +60,7 @@ STRINGS = {
         "mutual_h": "Waiting on each other",
         "mutual_row": "waits on",
         "mutual_note": "{n} task(s), waiting {d} days; {b} has no matching task.",
-        "col_bot": "Bot", "col_work": "Task", "col_why": "Why", "col_last": "Last update", "col_level": "Level",
+        "col_bot": "Bot", "col_work": "Task", "col_why": "Why", "col_last": "Last update",
         "col_signal": "Signal", "col_question": "Details",
         "col_state": "State", "col_inprog": "In progress", "col_waiting": "Waiting", "col_needs": "Needs you",
         "col_planned": "Not started", "col_helpers": "Helpers working",
@@ -174,12 +183,13 @@ STRINGS = {
     },
     "zh-TW": {
         "html_lang": "zh-Hant", "default_title": "Bot 團隊監控",
+        "lang_name": "中文", "lang_switch": "語言", "list_sep": "、",
         "item_ref": "工作 {n}", "item_ref_redacted": "工作 #{n}", "schedule_ref_redacted": "定時工作 #{n}",
         "tab_report": "報表", "tab_office": "辦公室", "tab_timeline": "時間軸",
         "generated": "更新時間 {time}",
-        "source": "資料來自各 bot 的工作與定時檢查紀錄（只讀）。",
-        "redacted": "已遮蔽：工作標題與備註都已隱藏。",
-        "demo": "示範資料。",
+        "source": "資料來自各 bot 的工作與定時檢查紀錄（只讀）",
+        "redacted": "已遮蔽：工作標題與備註都已隱藏",
+        "demo": "示範資料",
         "live_age": "資料是 {age}前讀的",
         "live_sec": "{n} 秒", "live_min": "{n} 分鐘",
         "live_loading": "正在讀取 Orca…",
@@ -195,10 +205,9 @@ STRINGS = {
         "hl_more": "還有 {n} 件，見下方",
         "hl_aria": "摘要",
         "hl_mutual": "{a} 在等 {b}，{b} 沒接（{n} 件）",
-        "lvl_act": "要處理", "lvl_warn": "注意", "lvl_info": "僅供參考", "lvl_ok": "順利",
+        "lvl_act": "要處理", "lvl_warn": "注意", "lvl_ok": "順利",
         "tip_lvl_act": "紅色：要你出手（回答、拍板，或去催某個 bot）。",
         "tip_lvl_warn": "黃色：某個 bot 看起來卡住了，值得看一眼，但沒有在等你。",
-        "tip_lvl_info": "灰色：乍看像問題，但規則判斷其實沒事（還在執行、刻意長期監看，或是你暫停的）。",
         "tip_lvl_ok": "這個 bot 沒有紅色或黃色訊號。",
         "sec_act": "要你處理",
         "sec_warn": "真的卡住",
@@ -213,7 +222,7 @@ STRINGS = {
         "mutual_h": "互等清單",
         "mutual_row": "在等",
         "mutual_note": "{n} 件，已等 {d} 天；{b} 沒有對應的工作。",
-        "col_bot": "Bot", "col_work": "工作", "col_why": "原因", "col_last": "最後更新", "col_level": "等級",
+        "col_bot": "Bot", "col_work": "工作", "col_why": "原因", "col_last": "最後更新",
         "col_signal": "狀況", "col_question": "補充說明",
         "col_state": "狀態", "col_inprog": "進行中", "col_waiting": "等待", "col_needs": "等你",
         "col_planned": "排了還沒開始", "col_helpers": "正在做事的分身",
@@ -331,6 +340,151 @@ STRINGS = {
 }
 
 
+LANGUAGES = ("en", "zh-TW")
+PSEUDO = "pseudo"
+DEFAULT_LANGUAGE = "en"
+# The language each page's switch leads to (the pseudo page leads back to English).
+SWITCH_TO = {"en": "zh-TW", "zh-TW": "en", PSEUDO: "en"}
+# --serve: the switch stores the reader's choice here so "/" can open it.
+LANG_COOKIE = "orca_bot_monitor_lang"
+# Keys that are not prose: the pseudo language keeps them as they are.
+_NOT_PROSE = ("html_lang", "list_sep", "lang_name", "never")
+
+_PLAIN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_ACCENTED = "àƀçđéƒĝĥíĵķĺɱñóƥʠŕšŧúṽŵẋýžÀƁÇĐÉƑĜĤÍĴĶĹṀÑÓƤǪŔŠŦÚṼŴẊÝŽ"
+_ACCENT = str.maketrans(_PLAIN, _ACCENTED)
+
+
+class Strings(dict):
+    """One language's strings. ``t["key"]`` or ``t("key", n=3, ...)``; a missing key raises KeyError."""
+
+    def __init__(self, table, lang):
+        super().__init__(table)
+        self.lang = lang
+
+    def __missing__(self, key):
+        raise KeyError(f"UI string {key!r} is missing for language {self.lang!r}")
+
+    def __call__(self, key, n=None, **fields):
+        if n is not None:
+            form = "one" if n == 1 and f"{key}.one" in self else "other"
+            if f"{key}.{form}" in self:
+                key = f"{key}.{form}"
+            fields["n"] = n
+        return self[key].format(**fields)
+
+
+class Ref(str):
+    """A label such as "task 12": a string key and a number, worded per page language.
+
+    Its plain string value is the English wording, so code and tests that only
+    compare text keep working; ``localize`` swaps in the page language.
+    """
+
+    def __new__(cls, key, n):
+        obj = super().__new__(cls, STRINGS[DEFAULT_LANGUAGE][key].format(n=n))
+        obj.key = key
+        obj.n = n
+        return obj
+
+    def __reduce__(self):
+        return (Ref, (self.key, self.n))
+
+    def text(self, t):
+        return t[self.key].format(n=self.n)
+
+
+def localize(value, t):
+    """Copy of a view model with every ``Ref`` worded in ``t``'s language."""
+    if isinstance(value, Ref):
+        return value.text(t)
+    if isinstance(value, dict):
+        return {k: localize(v, t) for k, v in value.items()}
+    if isinstance(value, list):
+        return [localize(v, t) for v in value]
+    if isinstance(value, tuple):
+        return tuple(localize(v, t) for v in value)
+    return value
+
+
+def _pseudo_text(text):
+    out, depth = [], 0
+    for ch in text:  # keep {placeholders} intact
+        depth += ch == "{"
+        out.append(ch if depth else ch.translate(_ACCENT))
+        depth -= ch == "}" and depth > 0
+    body = "".join(out)
+    pad = "·" * max(1, round(len(text) * 0.4))
+    return f"[{body} {pad}]"
+
+
+def pseudo_strings():
+    return {k: v if k in _NOT_PROSE else _pseudo_text(v) for k, v in STRINGS[DEFAULT_LANGUAGE].items()}
+
+
 def strings(lang):
-    base = STRINGS["en"]
-    return {**base, **STRINGS.get(lang, {})}
+    """The string table for ``lang`` ("en", "zh-TW" or "pseudo"). Unknown languages raise ValueError."""
+    if lang == PSEUDO:
+        return Strings(pseudo_strings(), PSEUDO)
+    if lang not in STRINGS:
+        raise ValueError(f"unknown language {lang!r}")
+    return Strings(STRINGS[lang], lang)
+
+
+# Other spellings people put in a config or URL (compared lower-case, "_" read as "-").
+_ALIASES = {"zh": "zh-tw", "zh-hant": "zh-tw", "zh-hant-tw": "zh-tw"}
+
+
+def known_language(value, pseudo=True):
+    """The language code for ``value``, or None when it is not one we have.
+
+    Case and separator do not matter: "EN" -> "en"; "zh", "zh_TW", "zh-tw" -> "zh-TW".
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower().replace("_", "-")
+    value = _ALIASES.get(value, value)
+    for code in LANGUAGES + ((PSEUDO,) if pseudo else ()):
+        if value == code.lower():
+            return code
+    return None
+
+
+def config_language(value):
+    """(code or None, warning or None) for the config's ``language``. Unknown values warn, never raise."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    code = known_language(value, pseudo=False)
+    if code:
+        return code, None
+    return None, (f"warning: unknown language {value!r} in the config; using the default "
+                  f"({' or '.join(LANGUAGES)} are supported)")
+
+
+def browser_language(accept_language):
+    """zh-TW when the browser's preferred language is any Chinese, else English."""
+    best, best_q = None, -1.0
+    for part in (accept_language or "").split(","):
+        tag, _, params = part.strip().partition(";")
+        if not tag:
+            continue
+        q = 1.0
+        if params.strip().startswith("q="):
+            try:
+                q = float(params.strip()[2:])
+            except ValueError:
+                q = 0.0
+        if q > best_q:
+            best, best_q = tag.strip().lower(), q
+    return "zh-TW" if best and best.startswith("zh") else DEFAULT_LANGUAGE
+
+
+def pick_language(requested=None, configured=None, accept_language=None, chosen=None):
+    """``?lang=`` > the reader's last choice on the switch > config ``language`` > browser language.
+
+    Unknown values are skipped. ``chosen`` is the last choice, which ``--serve``
+    reads from a cookie the switch sets. Static files never use the browser
+    language: each file shows its own language (see ``assets/lang.js``).
+    """
+    return (known_language(requested) or known_language(chosen, pseudo=False)
+            or known_language(configured, pseudo=False) or browser_language(accept_language))

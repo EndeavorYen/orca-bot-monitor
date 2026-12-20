@@ -1,7 +1,7 @@
 {
   "_comment": "Copy to config.local.json (git-ignored) and edit. Every key is optional.",
   "title": "Bot team monitor",
-  "language": "en",
+  "language": null,
   "timezone": null,
   "bots": ["Atlas", "Juno", "Orion", "Vega", "Lyra"],
   "exclude_bots": [],

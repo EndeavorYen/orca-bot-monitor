@@ -369,10 +369,11 @@ bot 面板（點團隊或空轉列的按鈕，一次點擊）
 
 1. **字串只有一個來源**：繼續用 `i18n.py`；所有可見文字（包括 `app.js` 要用的，現在透過 `data-*` 傳，`render.py:561-571`）都從這裡出。分隔符號這類語言差異也變成 key（`list_sep`: `", "` / `"、"`），刪掉 `render.py:216` 的分支。
 2. **複數 / 數量**：英文需要 `1 thing` / `2 things`，中文不需要。key 允許 `{"one": ..., "other": ...}` 兩種形式，由 `t(key, n=...)` 選；中文只填 `other`。
-3. **預設語言**：`?lang=` > 頁面上次選擇（`localStorage`）> config `language` > 瀏覽器語言（`zh*` → `zh-TW`，其他 → `en`）。理由：owner 明確選過的要優先；第一次打開跟著瀏覽器。
+3. **預設語言**：`?lang=` > 頁面上次選擇 > config `language` > 瀏覽器語言（`zh*` → `zh-TW`，其他 → `en`）。理由：owner 明確選過的要優先；第一次打開跟著瀏覽器。
+   - **修訂（PR-1 review round 1，architect 決定）**：「跟著瀏覽器語言」只用在 `--serve`。靜態檔模式下，頁面**永遠不依瀏覽器語言轉址**，每個檔案顯示它自己的語言（只分享一個檔案、或刻意打開某個語言的檔案時都不會被轉走）；只有使用者按過切換鈕、存下的選擇（`localStorage`）才會讓它轉到另一個檔案。`--serve` 的「上次選擇」存在 cookie，讓伺服器在 `/` 就能轉到 `/<lang>/`。
 4. **切換方式**：
    - 現在的 view model 幾乎是語言中立的（訊號是代碼和數字），只有 `Redactor` 用到字串（`analyze.py:48-80`）。把 `item_ref` 這類格式化移到 render，就能「**一次讀 Orca、兩種語言 render**」。
-   - `--serve` 模式：`PageCache` 改成快取 snapshot / model，而不是 HTML；`/?lang=en` 依語言 render（render 很便宜，Orca 讀取次數不變）。
+   - `--serve` 模式：`PageCache` 改成快取 snapshot / model，而不是 HTML；依語言 render（render 很便宜，Orca 讀取次數不變）。網址一律是 `/<lang>/`（`/en/`、`/zh-TW/`），`/` 與 `/?lang=` 轉到那裡。
    - 靜態檔模式：同時輸出 `index.html`（預設語言）與另一語言的檔案，切換按鈕是相對連結。不把兩種語言塞進同一頁，因為現在一頁約 200 KB（實測 en 202,963 bytes、zh-TW 209,179 bytes），塞兩份會加倍。
    - 切換按鈕**用另一個語言標示**（中文頁顯示「English」、英文頁顯示「中文」），看不懂目前語言的人也找得到。
 5. **版面耐受長短字串**：按鈕 `white-space: nowrap` 但容器可換行；標題 `overflow-wrap: anywhere`；大標 `text-wrap: balance`；不用固定寬度。英文通常比中文長 1.5–2 倍，所以用 **pseudo-locale（英文加長約 40% 加括號）** 當壓力測試：沒被括號包住的字就是寫死的字串（prototype 已示範：`?lang=pseudo`）。
