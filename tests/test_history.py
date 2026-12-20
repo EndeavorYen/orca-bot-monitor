@@ -264,5 +264,135 @@ class PageUnchangedTests(unittest.TestCase):
                 self.assertEqual(page, render_page(model, demo=True), (lang, redact))
 
 
+
+# --- review round 1 -----------------------------------------------------------
+
+def s3_hit(model):
+    hits = [h for h in spin(model)["hits"] if h["rule"] == "S3"]
+    return hits[0] if hits else None
+
+
+class ReviewRound1Tests(unittest.TestCase):
+    def test_i1_owner_status_answer_is_a_reset_not_progress(self):
+        answer = {"u1": [ev("e1", "status", 30, actor="owner", to="in_progress", frm="needs_you", cause="answer")]}
+        links = [worker("completed", h, h - 1) for h in (29, 24, 19, 14)]
+        hit = s3_hit(analyze(snap([item(1, "in_progress", 1, links=links)], events=answer), cfg()))
+        self.assertIsNotNone(hit)
+        self.assertEqual((hit["attempts"], hit["reset_by_owner"], hit["restart"]), (4, True, "owner"))
+
+    def test_m1_bot_status_change_restarts_without_waiting_48h(self):
+        started = {"u1": [ev("e1", "status", 31, to="in_progress", frm="planned")]}
+        links = [worker("completed", h, h - 1) for h in (29, 24, 19, 14)]
+        hit = s3_hit(analyze(snap([item(1, "in_progress", 1, links=links)], events=started), cfg()))
+        self.assertEqual((hit["attempts"], hit["reset_by_owner"], hit["restart"]), (4, False, "status"))
+        # Attempts before the latest status change do not count.
+        later = {"u1": started["u1"] + [ev("e2", "status", 16, to="in_progress", frm="waiting")]}
+        self.assertIsNone(s3_hit(analyze(snap([item(1, "in_progress", 1, links=links)], events=later), cfg())))
+
+    def test_m2_attempts_that_made_a_pr_do_not_count(self):
+        links = [dict(worker("completed", h, h - 1), pr={"ref": "acme/api#%d" % h, "state": "merged"})
+                 for h in (40, 32, 24, 16)]
+        self.assertIsNone(s3_hit(analyze(snap([item(1, "in_progress", 1, links=links)]), cfg())))
+
+    def test_m3_unknown_schedule_link_on_waiting_keeps_s1_quiet(self):
+        w = waiting(1, 30, "vendor reply", links=[{"kind": "automation", "ref": "not-a-known-id", "active": True}])
+        runs = [run("completed", h) for h in (2, 8, 14)]
+        m = analyze(snap([w], runs=runs, automations=[AUTO]), cfg())
+        self.assertEqual(rules_hit(m), [])
+        self.assertEqual(spin(m)["s1_excluded"], "watching")
+
+    def test_m4_pr_state_is_labelled_and_a_state_wins_the_merge(self):
+        from botmonitor.history import item_prs
+        links = [{"kind": "pr", "ref": "o/r#1", "pr": {}},
+                 {"kind": "dispatch", "pr": {"ref": "o/r#1", "state": "merged"}}]
+        self.assertEqual(item_prs({"links": links}), [{"repo": "o/r", "number": 1, "state": "merged"}])
+        both = [{"kind": "dispatch", "pr": {"ref": "o/r#1", "state": "draft"}},
+                {"kind": "pr", "ref": "o/r#1", "pr": {"state": "merged"}}]
+        self.assertEqual(item_prs({"links": both})[0]["state"], "merged")
+        h = analyze(snap([closed(1, "done", 5, 10, links=links)]), cfg())["bots"][0]["history"]
+        self.assertEqual(h["pr_state_source"], "orca_last_seen")
+
+    def test_m6_free_text_is_cleaned_and_clipped(self):
+        url = "https://example.test/x"
+        c = closed(1, "canceled", 5, 10, closeNote=f"dropped, see {url} " + "x" * 400)
+        busy = item(2, "in_progress", 1, doneMeans=f"tests pass {url}")
+        s = snap([c, busy])
+        s["bots"][0]["purpose"] = f"imports data `{url}`"
+        bot = analyze(s, cfg())["bots"][0]
+        reason = bot["history"]["items"][0]["reason"]
+        self.assertNotIn(url, reason)
+        self.assertLessEqual(len(reason), 200)
+        self.assertEqual(bot["direction"]["purpose"], "imports data")
+        self.assertEqual(bot["direction"]["in_progress"][0]["done_means"], "tests pass")
+        odd = closed(1, "canceled", 5, 10, closeNote={"text": "x"})
+        self.assertIsNone(analyze(snap([odd]), cfg())["bots"][0]["history"]["items"][0]["reason"])
+
+    def test_m7_bot_wording_on_in_progress_does_not_hide_s1(self):
+        # "later" + "owner" in the bot's own note would match the pause text rule.
+        busy = item(1, "in_progress", 30, description="retry later, owner need not act")
+        runs = [run("completed", h) for h in (2, 8, 14)]
+        m = analyze(snap([busy], runs=runs, automations=[AUTO]), cfg())
+        self.assertIn("S1", rules_hit(m))
+        planned = item(1, "planned", 30, description="owner says pause this until later")
+        m = analyze(snap([planned], runs=runs, automations=[AUTO]), cfg())
+        self.assertEqual(rules_hit(m), [])
+        self.assertEqual(spin(m)["item_exclusions"], [{"ref": "task 1", "reason": "owner_paused"}])
+
+    def test_m8_bad_thresholds_never_crash(self):
+        from botmonitor.config import validate_thresholds
+        warnings = []
+        c = cfg(spin_runs=0, spin_failures="3", spin_attempts=None, spin_window_hours=-5)
+        validate_thresholds(c, warn=warnings.append)
+        self.assertEqual([c["thresholds"][k] for k in ("spin_runs", "spin_failures", "spin_attempts",
+                                                        "spin_window_hours")], [1, 3, 4, 1])
+        self.assertEqual(len(warnings), 4)
+        # Even without validation, analyze uses safe values.
+        raw = cfg(spin_attempts=0, spin_runs="x", spin_failures=0)
+        m = analyze(snap([item(1, "planned", 30)], runs=[run("completed", 2)], automations=[AUTO]), raw)
+        self.assertEqual(rules_hit(m), [])
+
+    def test_m8_load_config_validates(self):
+        import os
+        import tempfile
+        from botmonitor.config import load_config
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "c.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"thresholds": {"spin_attempts": 0, "spin_runs": "many"}}, fh)
+            from unittest import mock
+            with mock.patch("sys.stderr"):
+                th = load_config(path)["thresholds"]
+        self.assertEqual((th["spin_attempts"], th["spin_runs"]), (1, 3))
+
+    def test_m9_waiting_without_watch_can_still_be_s1(self):
+        w = waiting(1, 30, "vendor reply")
+        runs = [run("completed", h) for h in (2, 8, 14)]
+        self.assertEqual(rules_hit(analyze(snap([w], runs=runs, automations=[AUTO]), cfg())), ["S1"])
+
+    def test_m10_repo_concentration_counts_done_only_case_insensitive(self):
+        items = [closed(1, "done", 5, 10, links=[pr_link("Acme/API#1")]),
+                 closed(2, "done", 6, 10, links=[pr_link("acme/api#2")]),
+                 closed(3, "canceled", 4, 10, links=[pr_link("acme/other#3")])]
+        d = analyze(snap(items), cfg())["bots"][0]["direction"]
+        self.assertEqual(d["recent_pr_items"], 2)
+        self.assertEqual([(r["repo"], r["items"]) for r in d["repos"]], [("Acme/API", 2)])
+
+    def test_m11_exclusion_reasons_are_exposed_and_redact_safe(self):
+        q = item(1, "needs_you", 30, question={"text": "pick"}, title="Secret question title")
+        runs = [run("completed", h) for h in (2, 8, 14)]
+        for redact, ref in ((False, "task 1"), (True, "task #1")):
+            sp = spin(analyze(snap([q], runs=runs, automations=[AUTO]), cfg(), redact=redact))
+            self.assertEqual(sp["s1_excluded"], "needs_you")
+            self.assertEqual(sp["item_exclusions"], [{"ref": ref, "reason": "needs_you"}])
+            self.assertNotIn("Secret", json.dumps(sp))
+        live = item(1, "in_progress", 1, links=[worker("working", 2)])
+        self.assertEqual(spin(analyze(snap([live], runs=runs, automations=[AUTO]), cfg()))["s1_excluded"],
+                         "live_worker")
+        s = snap([item(1, "planned", 30)])
+        s["bots"][0]["paused"] = True
+        sp = spin(analyze(s, cfg()))
+        self.assertEqual((sp["excluded"], sp["s1_excluded"]), ("bot_paused", "bot_paused"))
+
+
 if __name__ == "__main__":
     unittest.main()
