@@ -12,7 +12,9 @@ import sys
 DEFAULTS = {
     # null uses the language default ("Bot team monitor").
     "title": None,
-    "language": "en",
+    # "en" or "zh-TW". null follows the browser (Chinese -> zh-TW, else en);
+    # either way ?lang= and the reader's last choice on the page come first.
+    "language": None,
     # IANA zone name such as "Europe/Berlin"; null means the machine's local zone.
     "timezone": None,
     # null means "ask `orca bot list`".

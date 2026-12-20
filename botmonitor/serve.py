@@ -5,6 +5,11 @@ page or for new data, and at most once per ``ttl`` seconds however many tabs
 are open (every tab shares one cache, and concurrent requests wait for the
 same read). When a read fails, the last good page stays up next to the error.
 The server binds to 127.0.0.1 only and still never writes to Orca.
+
+Languages: ``/?lang=zh-TW`` redirects to ``/zh-TW/`` so the page's own
+relative ``data`` requests stay in that language. ``/`` uses the config
+language, else the browser's. Every language is rendered from the same cached
+read, so switching language never reads Orca again.
 """
 import html
 import json
@@ -16,6 +21,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from .i18n import known_language
 from .render import LIVE_STATE_SLOT
 
 HOST = "127.0.0.1"
@@ -27,20 +33,26 @@ APP_ID = "orca-bot-monitor"
 
 
 class PageCache:
-    """Builds the page at most once per ``ttl`` seconds; keeps the last good page when a build fails.
+    """Builds at most once per ``ttl`` seconds; keeps the last good result when a build fails.
 
-    ``build()`` returns the page HTML or raises. Failed attempts count toward
+    ``build()`` returns the page HTML, or with ``render`` the data to render
+    (``render(data, lang)`` -> HTML), or raises. Failed attempts count toward
     the limit too, so a broken Orca is not retried on every request.
+    ``reads`` counts builds; rendering another language does not add one.
+    ``pick(requested, accept_language)`` chooses the language of a request.
     """
 
-    def __init__(self, build, ttl=DEFAULT_TTL, clock=time.time):
+    def __init__(self, build, ttl=DEFAULT_TTL, clock=time.time, render=None, pick=None):
         self._build = build
+        self._render = render
+        self._pick = pick
         self.ttl = ttl
         self._clock = clock
         self._lock = threading.Lock()
         self._attempt_at = None
+        self._pages = {}
         self.reads = 0
-        self.page = None
+        self.value = None
         self.version = 0
         self.fetched_at = None
         self.error = None
@@ -59,12 +71,40 @@ class PageCache:
                     self.error = str(exc).strip() or exc.__class__.__name__
                     self.error_at = now
                 else:
-                    self.page = page
+                    self.value = page
+                    self._pages = {}
                     self.version += 1
                     self.fetched_at = now
                     self.error = None
                     self.error_at = None
             return self.state()
+
+    @property
+    def page(self):
+        """The last good page in the default language (None before the first good build)."""
+        return self.page_for(None)
+
+    @property
+    def languages(self):
+        return self._render is not None
+
+    def language(self, requested=None, accept_language=None):
+        """The language to render a request in (None when this cache does not render languages)."""
+        if self._render is None:
+            return None
+        return self._pick(requested, accept_language) if self._pick else (known_language(requested) or "en")
+
+    def page_for(self, lang):
+        """The last good page in ``lang``, rendered once per build and language."""
+        with self._lock:
+            if self.value is None or self._render is None:
+                return self.value
+            lang = lang or self.language()
+            key = (self.version, lang)
+            if key not in self._pages:
+                self._pages = {k: v for k, v in self._pages.items() if k[0] == self.version}
+                self._pages[key] = self._render(self.value, lang)
+            return self._pages[key]
 
     def state(self):
         def ms(sec):
@@ -80,6 +120,9 @@ def page_with_state(page, state):
 
 
 def make_handler(cache, waiting_page, port_ref):
+    def waiting_for(lang):
+        return waiting_page(lang or "en") if callable(waiting_page) else waiting_page
+
     class Handler(BaseHTTPRequestHandler):
         server_version = APP_ID
 
@@ -102,6 +145,13 @@ def make_handler(cache, waiting_page, port_ref):
             self.end_headers()
             self.wfile.write(data)
 
+        def _redirect(self, location):
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
         def do_GET(self):
             try:
                 self._route()
@@ -112,16 +162,29 @@ def make_handler(cache, waiting_page, port_ref):
             if not self._host_ok():
                 return self._send(403, "forbidden", "text/plain; charset=utf-8")
             url = urlsplit(self.path)
-            if url.path in ("/", "/index.html"):
+            query = parse_qs(url.query)
+            asked = query.get("lang", [""])[0]
+            accept = self.headers.get("Accept-Language")
+            path = url.path
+            parts = path.strip("/").split("/")
+            path_lang = known_language(parts[0]) if cache.languages and len(parts) <= 2 and parts[0] else None
+            if path_lang and parts[0] == path_lang and path.startswith(f"/{path_lang}/"):
+                lang, path = path_lang, "/" + "/".join(parts[1:])
+            elif path in ("/", "/index.html") and cache.languages and known_language(asked):
+                return self._redirect(f"/{known_language(asked)}/")
+            else:
+                lang = cache.language(asked, accept)
+            if path in ("/", "/index.html"):
                 state = cache.get()
-                page = cache.page if cache.page is not None else waiting_page
+                page = cache.page_for(lang)
+                page = page if page is not None else waiting_for(lang)
                 return self._send(200, page_with_state(page, state), "text/html; charset=utf-8")
-            if url.path == "/data":
+            if path == "/data":
                 state = cache.get()
-                have = parse_qs(url.query).get("have", [""])[0]
+                have = query.get("have", [""])[0]
                 body = dict(state)
-                if cache.page is not None and have != str(state["version"]):
-                    body["html"] = cache.page
+                if cache.value is not None and have != str(state["version"]):
+                    body["html"] = cache.page_for(lang)
                 return self._send(200, json.dumps(body), "application/json; charset=utf-8")
             if url.path == "/favicon.ico":
                 self.send_response(204)
@@ -161,8 +224,8 @@ def _log(msg):
     print(msg, flush=True)
 
 
-def serve(build, waiting_page, port=DEFAULT_PORT, ttl=DEFAULT_TTL, open_browser=True, log=_log):
-    cache = PageCache(build, ttl=max(MIN_TTL, ttl))
+def serve(build, waiting_page, port=DEFAULT_PORT, ttl=DEFAULT_TTL, open_browser=True, log=_log, render=None, pick=None):
+    cache = PageCache(build, ttl=max(MIN_TTL, ttl), render=render, pick=pick)
     try:
         server = make_server(cache, waiting_page, port)
     except OSError:

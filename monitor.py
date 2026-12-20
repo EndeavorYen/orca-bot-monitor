@@ -3,7 +3,8 @@
 
 Reads Orca items and automation runs through the Orca CLI (read-only) and
 writes one self-contained HTML page with three views: report, office and
-timeline.
+timeline, in English and Chinese (out/index.html in the default language plus
+out/index.<other>.html, linked by the switch at the top of the page).
 
     python3 monitor.py                      # real data -> out/index.html
     python3 monitor.py --demo               # made-up demo data
@@ -18,6 +19,7 @@ import sys
 
 from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
+from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, pick_language
 from botmonitor import serve as live_server
 from botmonitor.render import render_page, render_waiting_page
 from botmonitor.source import OrcaError, collect, load_demo
@@ -25,9 +27,9 @@ from botmonitor.source import OrcaError, collect, load_demo
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def build(args, live=None):
+def load_inputs(args):
+    """(config, snapshot). Demo mode never touches Orca or config.local.json unless --config is given."""
     if args.demo:
-        # Demo mode never touches Orca or config.local.json unless --config is given.
         cfg = load_config(args.config) if args.config else copy.deepcopy(DEFAULTS)
         snap = load_demo(args.fixture) if args.fixture else load_demo()
         cfg = {**cfg, "title": snap.get("title") or cfg["title"]}
@@ -36,28 +38,84 @@ def build(args, live=None):
         snap = collect(cfg)
     if args.lang:
         cfg = {**cfg, "language": args.lang}
+    return cfg, snap
+
+
+def build_model(args):
+    """Read once and analyze. The result renders in any language (see ``render_for``)."""
+    cfg, snap = load_inputs(args)
     if args.dump_snapshot:
         with open(args.dump_snapshot, "w", encoding="utf-8") as fh:
             json.dump(snap, fh, ensure_ascii=False)
     model = analyze(snap, cfg, redact=args.redact)
     refresh = args.refresh if args.refresh is not None else cfg.get("refresh_seconds", 300)
-    return model, render_page(model, refresh=refresh, demo=args.demo, live=live)
+    return {"model": model, "refresh": refresh, "configured": cfg.get("language")}
+
+
+def static_names(out, lang):
+    """File name of each language's page: ``out`` for ``lang``, ``<stem>.<other>.html`` for the other one."""
+    stem, ext = os.path.splitext(os.path.basename(out))
+    other = SWITCH_TO[lang]
+    return {lang: os.path.basename(out), other: f"{stem}.{other}{ext or '.html'}"}
+
+
+def render_for(built, lang, demo=False, live=None, names=None):
+    """One page of a ``build_model`` result. ``names`` (static mode) or ``live`` decides the switch links."""
+    if live:
+        links = {code: f"/?lang={code}" for code in LANGUAGES if code != lang}
+    else:
+        links = {code: name for code, name in (names or {}).items() if code != lang}
+    return render_page(built["model"], refresh=built["refresh"], demo=demo, live=live, lang=lang, links=links,
+                       fixed=bool(built["configured"]))
+
+
+def default_language(built):
+    return built["configured"] or DEFAULT_LANGUAGE
+
+
+def build(args, live=None):
+    """(model, page) in the default language."""
+    built = build_model(args)
+    lang = default_language(built)
+    names = static_names(getattr(args, "out", None) or "index.html", lang)
+    return built["model"], render_for(built, lang, demo=args.demo, live=live, names=names)
+
+
+def static_pages(args):
+    """(model, [(path, page), ...]): the default language at ``--out``, the other language beside it."""
+    built = build_model(args)
+    lang = default_language(built)
+    names = static_names(args.out, lang)
+    folder = os.path.dirname(os.path.abspath(args.out))
+    pages = [(args.out if code == lang else os.path.join(folder, name), render_for(built, code, demo=args.demo, names=names))
+             for code, name in names.items()]
+    return built["model"], pages
 
 
 def run_server(args):
-    """``--serve``: read Orca only while a page is open, at most once per ``--ttl`` seconds."""
+    """``--serve``: read Orca only while a page is open, at most once per ``--ttl`` seconds.
+
+    The cache keeps the analyzed model, not HTML: each language is rendered
+    from the same read, so switching language never reads Orca again.
+    """
     ttl = max(live_server.MIN_TTL, args.ttl)
     live = {"poll": live_server.POLL_SECONDS, "ttl": ttl}
-
-    def build_page():
-        return build(args, live=live)[1]
 
     try:
         cfg = copy.deepcopy(DEFAULTS) if args.demo and not args.config else load_config(args.config)
     except Exception:
         cfg = copy.deepcopy(DEFAULTS)
-    waiting = render_waiting_page(args.lang or cfg.get("language") or "en", cfg.get("title"), live)
-    return live_server.serve(build_page, waiting, port=args.port, ttl=ttl, open_browser=not args.no_browser)
+    configured = args.lang or cfg.get("language")
+
+    def pick(requested, accept_language):
+        return pick_language(requested, configured, accept_language)
+
+    def waiting(lang):
+        return render_waiting_page(lang, cfg.get("title"), live)
+
+    return live_server.serve(lambda: build_model(args), waiting, port=args.port, ttl=ttl,
+                             open_browser=not args.no_browser,
+                             render=lambda built, lang: render_for(built, lang, demo=args.demo, live=live), pick=pick)
 
 
 def main(argv=None):
@@ -68,7 +126,8 @@ def main(argv=None):
     ap.add_argument("--redact", action="store_true", help="replace item titles, notes and schedule names with neutral labels")
     ap.add_argument("--demo", action="store_true", help="render the made-up fixture in demo/ instead of real data")
     ap.add_argument("--fixture", help=argparse.SUPPRESS)
-    ap.add_argument("--lang", choices=["en", "zh-TW"], help="page language (default from config: en)")
+    ap.add_argument("--lang", choices=[*LANGUAGES, PSEUDO],
+                    help="default page language (default from config; else en, and the browser's in --serve)")
     ap.add_argument("--dump-snapshot", metavar="PATH", help="also write the raw snapshot JSON (keep it out of git)")
     live = ap.add_argument_group("live mode")
     live.add_argument("--serve", action="store_true",
@@ -83,17 +142,20 @@ def main(argv=None):
     if args.serve:
         return run_server(args)
     try:
-        model, page = build(args)
+        model, pages = static_pages(args)
     except (OrcaError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    tmp = args.out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(page)
-    os.replace(tmp, args.out)
+    for path, page in pages:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(page)
+        os.replace(tmp, path)
     tot = model["totals"]
     print(f"{args.out}: {tot['bots']} bots, {tot['act']} for you, {tot['warn']} stuck, {tot['info']} fyi")
+    for path, _ in pages[1:]:
+        print(f"{path}: other language")
     return 0
 
 
