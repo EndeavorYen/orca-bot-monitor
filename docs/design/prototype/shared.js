@@ -64,7 +64,54 @@
       { name: "Atlas", state: "working", now: { en: "Refactoring auth middleware", "zh-TW": "重構驗證中介層" }, done: 2, open: 1 },
       { name: "Mira", state: "working", now: { en: "Building chart export", "zh-TW": "製作圖表匯出" }, done: 1, open: 2 },
       { name: "Nova", state: "free", now: { en: "No open work", "zh-TW": "目前沒有工作" }, done: 0, open: 0 }
-    ]
+    ],
+
+    // ---- v2 (owner feedback: history, direction, idle spinning). Used by a-inbox.html only;
+    // b-board / c-briefing keep the v1 data so their screenshots still match.
+    // Spinning = effort keeps being spent but nothing changes state. Each entry names the
+    // measurable rule (S1-S3, see next-phase.md) and the Orca fields it came from.
+    spin: [
+      { bot: "Orion", rule: "S2", replaces: "s1", title: { en: "Nightly export check", "zh-TW": "夜間匯出檢查" },
+        detail: { en: "Failed 5 times in a row since yesterday; each failure starts a new attempt.", "zh-TW": "從昨天起連續失敗 5 次，每次失敗都會再試一次。" },
+        evidence: { en: "5 runs dispatch_failed in a row", "zh-TW": "連續 5 次 run 狀態 dispatch_failed" }, since: NOW - 20 * HOUR },
+      { bot: "Juno", rule: "S3", replaces: 114, id: 114, title: { en: "Fix flaky checkout test", "zh-TW": "修正不穩定的結帳測試" },
+        detail: { en: "4 helpers tried this in 2 days. Still In progress, no status change.", "zh-TW": "2 天內派了 4 次分身，仍是進行中，狀態沒變。" },
+        evidence: { en: "4 settled dispatch links, 0 status events", "zh-TW": "4 個已結束的 dispatch link，0 個狀態事件" }, since: NOW - 2 * DAY },
+      { bot: "Mira", rule: "S1", title: { en: "Daily triage schedule", "zh-TW": "每日分流排程" },
+        detail: { en: "Woke a helper 6 times in 24 h. None of Mira's tasks changed.", "zh-TW": "24 小時內叫醒分身 6 次，Mira 的工作都沒有變化。" },
+        evidence: { en: "6 runs completed, 0 bot events on any task", "zh-TW": "6 次 run completed，所有工作 0 個 bot 事件" }, since: NOW - 24 * HOUR }
+    ],
+    // Per-bot panel: direction, 14-day history, spinning check.
+    // purpose: from `orca bot list` ("what each is for"; exact JSON field not verified).
+    // outcome: done | canceled (Orca statuses). pr: from item links (pr:<owner/repo#n>); merge state
+    // is NOT in Orca, so the prototype shows the PR reference only.
+    detail: {
+      Orion: {
+        purpose: { en: "Keeps the data pipeline fast and healthy", "zh-TW": "讓資料管線又快又穩" },
+        focus: { en: "Speed up nightly export", "zh-TW": "加速夜間匯出" },
+        doneMeans: { en: "Nightly export finishes in under 20 min for 3 nights", "zh-TW": "連續 3 晚夜間匯出在 20 分鐘內完成" },
+        repoShare: { n: 4, of: 5, repo: "data-pipeline" },
+        history: [
+          { id: 118, outcome: "done", title: { en: "Add export timing metrics", "zh-TW": "加入匯出耗時指標" }, at: NOW - 2 * DAY, pr: "data-pipeline#88" },
+          { id: 112, outcome: "done", title: { en: "Parallelize table dumps", "zh-TW": "平行化資料表匯出" }, at: NOW - 5 * DAY, pr: "data-pipeline#84" },
+          { id: 109, outcome: "canceled", title: { en: "Move export to new cluster", "zh-TW": "把匯出搬到新叢集" }, at: NOW - 7 * DAY, reason: { en: "Owner: not this quarter", "zh-TW": "Owner：這季不做" } },
+          { id: 104, outcome: "done", title: { en: "Fix export retry", "zh-TW": "修正匯出重試" }, at: NOW - 10 * DAY, pr: "data-pipeline#80" },
+          { id: 101, outcome: "done", title: { en: "Update docs site footer", "zh-TW": "更新文件網站頁尾" }, at: NOW - 12 * DAY, pr: "docs-site#40" }
+        ],
+        spin: "S2", worker: { en: "Helper on task 120 silent for 8 h (watch, not spinning: it may be a long job)", "zh-TW": "工作 120 的分身 8 小時沒回報（列為留意，不算空轉：可能是長任務）" }
+      },
+      Vega: {
+        purpose: { en: "Owns caching and performance", "zh-TW": "負責快取與效能" },
+        focus: { en: "Choose cache eviction policy", "zh-TW": "選擇快取淘汰策略" },
+        doneMeans: { en: "Owner picked a policy and it is documented", "zh-TW": "Owner 選定策略並寫入文件" },
+        repoShare: { n: 3, of: 3, repo: "web-app" },
+        history: [
+          { id: 144, outcome: "done", title: { en: "Cache warm-up script", "zh-TW": "快取預熱腳本" }, at: NOW - 6 * HOUR, pr: "web-app#212" },
+          { id: 138, outcome: "done", title: { en: "Measure cache hit rate", "zh-TW": "量測快取命中率" }, at: NOW - 4 * DAY, pr: "web-app#205" }
+        ],
+        spin: null, notSpin: { en: "Waiting for your answer, so not spinning.", "zh-TW": "在等你回答，所以不算空轉。" }
+      }
+    }
   };
 
   // ---------------------------------------------------------------- strings
@@ -103,7 +150,25 @@
       mood_act: "Waving at you", mood_calm: "All calm on deck",
       footer_how: "How does it decide? Each card says why in one line. Full rules live in the README.",
       pulse: "Team pulse", legend_tip: "Every color also has a word, so color is never the only clue.",
-      lang_label: "Language"
+      lang_label: "Language",
+      // v2: spinning, history, direction
+      sec_spin: function (v) { return "Spinning: effort with no progress (" + v.n + ")"; },
+      hero_sub_spin: function (v) { return v.n + " " + plural(v.n, "bot is", "bots are") + " spinning."; },
+      spin_S1: "Schedule keeps waking it, nothing changes",
+      spin_S2: "Same failure over and over",
+      spin_S3: "Helpers keep retrying, no progress",
+      evidence: "Evidence",
+      bot_more: "History, direction",
+      panel_direction: "Direction", panel_purpose: "What it is for", panel_focus: "Working toward now", panel_done_means: "Done means",
+      panel_repo: function (v) { return v.n + " of the last " + v.of + " finished tasks touched " + v.repo + "."; },
+      panel_history: "Last 14 days",
+      history_sum: function (v) { return v.done + " done, " + v.canceled + " canceled"; },
+      outcome_done: "Done", outcome_canceled: "Canceled",
+      panel_spin: "Spinning check", state_spin: "Spinning",
+      no_spin: "Not spinning.",
+      merge_unknown: "merge state not in Orca",
+      no_detail: "Prototype shows full details for Orion and Vega only.",
+      close: "Close"
     },
     "zh-TW": {
       lang_name: "中文", switch_to: "English",
@@ -136,7 +201,24 @@
       mood_act: "在跟你招手", mood_calm: "一切平靜",
       footer_how: "怎麼判斷的？每張卡片用一行說明原因，完整規則見 README。",
       pulse: "團隊脈動", legend_tip: "每個顏色都附文字，不會只靠顏色辨識。",
-      lang_label: "語言"
+      lang_label: "語言",
+      sec_spin: function (v) { return "空轉：一直花力氣但沒進度（" + v.n + "）"; },
+      hero_sub_spin: function (v) { return "有 " + v.n + " 個 bot 在空轉。"; },
+      spin_S1: "排程一直叫醒它，但什麼都沒變",
+      spin_S2: "同樣的失敗一再重複",
+      spin_S3: "分身一試再試，沒有進度",
+      evidence: "依據",
+      bot_more: "歷史・方向",
+      panel_direction: "方向", panel_purpose: "這個 bot 負責", panel_focus: "現在朝向", panel_done_means: "完成的定義",
+      panel_repo: function (v) { return "最近完成的 " + v.of + " 件裡，有 " + v.n + " 件動到 " + v.repo + "。"; },
+      panel_history: "最近 14 天",
+      history_sum: function (v) { return "完成 " + v.done + "、取消 " + v.canceled; },
+      outcome_done: "完成", outcome_canceled: "取消",
+      panel_spin: "空轉檢查", state_spin: "空轉中",
+      no_spin: "沒有空轉。",
+      merge_unknown: "Orca 沒有 merge 狀態",
+      no_detail: "原型只為 Orion 與 Vega 示範完整內容。",
+      close: "關閉"
     }
   };
 

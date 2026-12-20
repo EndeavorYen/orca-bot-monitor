@@ -7,10 +7,12 @@
 <title>Option A · Inbox</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --mute:#5d6676; --line:#e3e6eb;
-          --act:#d6453d; --act-bg:#fdecea; --warn:#b7791f; --warn-bg:#fdf5e6; --ok:#2f8f5b; --ok-bg:#e9f6ef; --brand:#3b6fd8; }
+          --act:#d6453d; --act-bg:#fdecea; --warn:#b7791f; --warn-bg:#fdf5e6; --ok:#2f8f5b; --ok-bg:#e9f6ef;
+          --spin:#7c4dcc; --spin-bg:#f1ebfb; --brand:#3b6fd8; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#12151b; --card:#1b2029; --ink:#e7eaf0; --mute:#9aa3b2; --line:#2a303b;
-            --act:#ff6b61; --act-bg:#3a1d1c; --warn:#f0b54a; --warn-bg:#3a2f18; --ok:#4cc386; --ok-bg:#163126; --brand:#7aa2ff; }
+            --act:#ff6b61; --act-bg:#3a1d1c; --warn:#f0b54a; --warn-bg:#3a2f18; --ok:#4cc386; --ok-bg:#163126;
+            --spin:#b99bff; --spin-bg:#2a2140; --brand:#7aa2ff; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif; background:var(--bg); color:var(--ink); }
@@ -18,11 +20,13 @@
   header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
   header .team { font-weight:600; }
   header .meta { color:var(--mute); font-size:13px; flex:1 1 auto; min-width: 0; }
-  .lang { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:6px 14px; font:inherit; font-size:14px; cursor:pointer; }
-  .hero { margin:18px 0 8px; padding:22px 22px 18px; border-radius:18px; background:var(--act-bg); border:2px solid var(--act); }
+  button { font:inherit; color:inherit; }
+  .lang { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:6px 14px; font-size:14px; cursor:pointer; }
+  .hero { margin:18px 0 8px; padding:20px 22px 16px; border-radius:18px; background:var(--act-bg); border:2px solid var(--act); }
   .hero.calm { background:var(--ok-bg); border-color:var(--ok); }
   .hero h1 { margin:0; font-size: clamp(26px, 6vw, 38px); line-height:1.15; text-wrap: balance; }
   .hero p { margin:8px 0 0; color:var(--mute); }
+  .hero .spinnote { color:var(--spin); font-weight:600; }
   .wave { display:inline-block; transform-origin: 70% 70%; animation: wave 1.6s ease-in-out 2; }
   @keyframes wave { 0%,100%{transform:rotate(0)} 25%{transform:rotate(14deg)} 75%{transform:rotate(-8deg)} }
   ol.acts { list-style:none; margin:14px 0 0; padding:0; display:grid; gap:10px; }
@@ -31,8 +35,19 @@
   .card .title { font-weight:600; min-width:0; overflow-wrap:anywhere; }
   .card .why { grid-column: 1 / -1; color:var(--mute); font-size:14px; }
   .card .who { color:var(--mute); font-weight:400; }
-  .card .go { grid-row: 1 / span 2; grid-column: 2; align-self:center; border:0; border-radius:10px; padding:10px 16px; font:inherit; font-weight:600; background:var(--act); color:#fff; cursor:pointer; white-space:nowrap; }
+  .card .go { grid-row: 1 / span 2; grid-column: 2; align-self:center; border:0; border-radius:10px; padding:10px 16px; font-weight:600; background:var(--act); color:#fff; cursor:pointer; white-space:nowrap; }
   .card.first { border-color: var(--act); box-shadow: 0 0 0 3px var(--act-bg); }
+  .spin { margin-top:14px; border:2px solid var(--spin); background:var(--spin-bg); border-radius:14px; padding:12px 14px; }
+  .spin h2 { margin:0 0 8px; font-size:16px; color:var(--spin); display:flex; gap:8px; align-items:center; }
+  .swirl { display:inline-block; animation: swirl 2s linear 2; }
+  @keyframes swirl { to { transform: rotate(360deg); } }
+  .spin ul { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+  .spin li { background:var(--card); border-radius:10px; padding:10px 12px; display:grid; grid-template-columns:1fr auto; gap:2px 10px; align-items:center; }
+  .spin li .r { font-size:13px; font-weight:600; color:var(--spin); }
+  .spin li .d { grid-column:1/-1; color:var(--mute); font-size:14px; }
+  .spin li .e { grid-column:1/-1; color:var(--mute); font-size:12px; }
+  .linkbtn { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:6px 10px; font-size:14px; cursor:pointer; white-space:nowrap; }
+  .spin li .linkbtn { grid-row:1/span 2; grid-column:2; }
   details { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
   summary { cursor:pointer; padding:14px 16px; font-weight:600; list-style:none; display:flex; align-items:center; gap:8px; }
   summary::-webkit-details-marker { display:none; }
@@ -43,22 +58,39 @@
   .rows li { padding:8px 0; border-top:1px solid var(--line); display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
   .rows .tag { font-size:12px; font-weight:600; padding:1px 8px; border-radius:999px; background:var(--warn-bg); color:var(--warn); white-space:nowrap; }
   .rows .tag.ok { background:var(--ok-bg); color:var(--ok); }
+  .rows .tag.cx { background:var(--line); color:var(--mute); }
   .rows .t { flex: 1 1 200px; min-width:0; }
   .rows .m { color:var(--mute); font-size:13px; white-space:nowrap; }
-  .team { }
-  .bots { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px,1fr)); gap:8px; padding:0 16px 14px; }
-  .bot { border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:14px; }
+  .bots { display:grid; grid-template-columns: repeat(auto-fill, minmax(160px,1fr)); gap:8px; padding:0 16px 14px; }
+  .bot { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:8px 10px; font-size:14px; text-align:left; cursor:pointer; }
+  .bot:hover, .bot:focus-visible { border-color:var(--brand); }
   .bot b { display:block; }
   .bot .s { font-size:12px; font-weight:600; }
-  .s.act{color:var(--act)} .s.check{color:var(--warn)} .s.working{color:var(--ok)} .s.free,.s.waiting{color:var(--mute)}
+  .bot .more { display:block; margin-top:4px; font-size:12px; color:var(--brand); }
+  .s.act{color:var(--act)} .s.check{color:var(--warn)} .s.working{color:var(--ok)} .s.free,.s.waiting{color:var(--mute)} .s.spin{color:var(--spin)}
   footer { color:var(--mute); font-size:13px; margin:18px 0 30px; }
-  #toast { position:fixed; left:50%; bottom:20px; transform:translate(-50%,80px); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; transition:transform .2s; max-width:90vw; }
+  /* bot panel: right sheet on desktop, bottom sheet on phones */
+  .scrim { position:fixed; inset:0; background:rgba(0,0,0,.35); }
+  .panel { position:fixed; top:0; right:0; bottom:0; width:min(440px, 100%); background:var(--card); border-left:1px solid var(--line); padding:18px; overflow:auto; box-shadow:-8px 0 24px rgba(0,0,0,.15); }
+  .panel h2 { margin:0; font-size:22px; }
+  .panel h3 { margin:18px 0 6px; font-size:14px; color:var(--mute); text-transform:none; }
+  .panel .x { position:absolute; top:12px; right:12px; }
+  .panel dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:15px; }
+  .panel dt { color:var(--mute); white-space:nowrap; } .panel dd { margin:0; overflow-wrap:anywhere; }
+  .panel .rows { padding:0; }
+  .panel .spinbox { border-radius:10px; padding:10px 12px; background:var(--spin-bg); color:var(--ink); }
+  .panel .spinbox.ok { background:var(--ok-bg); }
+  .panel small { color:var(--mute); }
+  [hidden] { display:none !important; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translate(-50%,80px); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:10px; transition:transform .2s; max-width:90vw; z-index:9; }
   #toast.show { transform:translate(-50%,0); }
   @media (max-width: 520px) {
     .card { grid-template-columns: 1fr; }
     .card .go { grid-row:auto; grid-column:1; justify-self:start; }
+    .spin li { grid-template-columns:1fr; } .spin li .linkbtn { grid-row:auto; grid-column:1; justify-self:start; }
+    .panel { top:auto; width:100%; max-height:88vh; border-left:0; border-top:1px solid var(--line); border-radius:18px 18px 0 0; }
   }
-  @media (prefers-reduced-motion: reduce) { .wave { animation:none; } #toast { transition:none; } }
+  @media (prefers-reduced-motion: reduce) { .wave, .swirl { animation:none; } #toast { transition:none; } }
 </style>
 </head>
 <body>
@@ -70,11 +102,14 @@
   </header>
   <section class="hero" id="hero" aria-live="polite"></section>
   <ol class="acts" id="acts"></ol>
+  <section class="spin" id="spin" hidden><h2></h2><ul></ul></section>
   <details id="check"><summary></summary><ul class="rows"></ul></details>
   <details id="done"><summary></summary><ul class="rows"></ul></details>
-  <details id="teamd"><summary data-i18n="sec_team"></summary><div class="bots"></div></details>
+  <details id="teamd" open><summary data-i18n="sec_team"></summary><div class="bots"></div></details>
   <footer data-i18n="footer_how"></footer>
 </div>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="pname" hidden></aside>
 <script src="shared.js"></script>
 <script>
 (function () {
@@ -84,16 +119,23 @@
   document.getElementById("team").textContent = D.team;
   document.getElementById("meta").textContent = t("updated", { s: D.fetchedAgoSec }) + " · " + t("demo");
 
+  var spun = {}; D.spin.forEach(function (s) { if (s.replaces !== undefined) spun[s.replaces] = true; });
+  var check = D.check.filter(function (c) { return !spun[c.id]; });
+  var spinBots = {}; D.spin.forEach(function (s) { spinBots[s.bot] = true; });
+
+  // 1. the one answer (unchanged position: always on top)
   var hero = document.getElementById("hero");
   var oldest = Math.min.apply(null, D.act.map(function (a) { return a.since; }));
+  var spinNote = D.spin.length ? ' <span class="spinnote">🌀 ' + esc(t("hero_sub_spin", { n: Object.keys(spinBots).length })) + '</span>' : '';
   if (D.act.length) {
     hero.innerHTML = '<h1><span class="wave" aria-hidden="true">✋</span> ' + esc(t("hero_act", { n: D.act.length })) + '</h1>' +
-      '<p>' + esc(t("hero_sub_act", { age: age(D.now - oldest) })) + ' ' + esc(t("hero_sub_check", { n: D.check.length, done: D.done.length })) + '</p>';
+      '<p>' + esc(t("hero_sub_act", { age: age(D.now - oldest) })) + spinNote + ' ' + esc(t("hero_sub_check", { n: check.length, done: D.done.length })) + '</p>';
   } else {
     hero.className = "hero calm";
-    hero.innerHTML = '<h1>🌊 ' + esc(t("hero_none")) + '</h1>';
+    hero.innerHTML = '<h1>🌊 ' + esc(t("hero_none")) + '</h1><p>' + spinNote + '</p>';
   }
 
+  // 2. things for you
   var verbs = { answer: "verb_answer", nudge: "verb_nudge", unblock: "verb_unblock" };
   document.getElementById("acts").innerHTML = D.act.map(function (a, i) {
     return '<li class="card' + (i === 0 ? " first" : "") + '">' +
@@ -103,9 +145,22 @@
       '<span class="why">' + esc(L(a.detail)) + '</span></li>';
   }).join("");
 
+  // 3. spinning: only rendered when it happens, always expanded, one click to the bot panel
+  var sp = document.getElementById("spin");
+  if (D.spin.length) {
+    sp.hidden = false;
+    sp.querySelector("h2").innerHTML = '<span class="swirl" aria-hidden="true">🌀</span>' + esc(t("sec_spin", { n: D.spin.length }));
+    sp.querySelector("ul").innerHTML = D.spin.map(function (s) {
+      return '<li><span class="r">' + esc(t("spin_" + s.rule)) + ' · ' + esc(t("ago", { t: age(D.now - s.since) })) + '</span>' +
+        '<span><b>' + esc(s.bot) + '</b> · ' + esc(L(s.title)) + '</span>' +
+        '<button class="linkbtn" type="button" data-bot="' + esc(s.bot) + '">' + esc(t("bot_more")) + ' →</button>' +
+        '<span class="d">' + esc(L(s.detail)) + '</span><span class="e">' + esc(t("evidence")) + ': ' + esc(L(s.evidence)) + '</span></li>';
+    }).join("");
+  }
+
   var chk = document.getElementById("check");
-  chk.querySelector("summary").innerHTML = '<span class="dot" style="background:var(--warn)"></span>' + esc(t("sec_check", { n: D.check.length }));
-  chk.querySelector(".rows").innerHTML = D.check.map(function (c) {
+  chk.querySelector("summary").innerHTML = '<span class="dot" style="background:var(--warn)"></span>' + esc(t("sec_check", { n: check.length }));
+  chk.querySelector(".rows").innerHTML = check.map(function (c) {
     return '<li><span class="tag">' + esc(t("kind_" + c.kind)) + '</span><span class="t"><b>' + esc(c.bot) + '</b> · ' + esc(L(c.title)) +
       '<br><small>' + esc(L(c.detail)) + '</small></span><span class="m">' + esc(t("ago", { t: age(D.now - c.since) })) + '</span></li>';
   }).join("");
@@ -116,13 +171,54 @@
     return '<li><span class="tag ok">✓</span><span class="t"><b>' + esc(d.bot) + '</b> · ' + esc(L(d.title)) + '</span><span class="m">' + esc(t("ago", { t: age(D.now - d.at) })) + '</span></li>';
   }).join("");
 
+  // 4. team: every bot is one click away from its history / direction / spinning check
   document.querySelector("#teamd .bots").innerHTML = D.bots.map(function (b) {
-    return '<div class="bot"><b>' + esc(b.name) + '</b><span class="s ' + b.state + '">' + esc(t("state_" + b.state)) + '</span><br>' + esc(L(b.now)) + '</div>';
+    var st = spinBots[b.name] ? "spin" : b.state;
+    var label = spinBots[b.name] ? "🌀 " + t("state_spin") : t("state_" + b.state);
+    return '<button type="button" class="bot" data-bot="' + esc(b.name) + '"><b>' + esc(b.name) + '</b><span class="s ' + st + '">' + esc(label) +
+      '</span><br>' + esc(L(b.now)) + '<span class="more">' + esc(t("bot_more")) + ' →</span></button>';
   }).join("");
 
-  document.getElementById("acts").addEventListener("click", function (ev) {
-    var b = ev.target.closest("button.go"); if (b) OBM.toast(t("toast_open", { what: b.dataset.what }));
+  // ---- bot panel
+  var panel = document.getElementById("panel"), scrim = document.getElementById("scrim"), lastFocus = null;
+  function openBot(name) {
+    var b = D.bots.filter(function (x) { return x.name === name; })[0]; if (!b) return;
+    var d = D.detail[name], s = D.spin.filter(function (x) { return x.bot === name; })[0];
+    var h = '<button type="button" class="linkbtn x" id="pclose">' + esc(t("close")) + ' ✕</button>' +
+      '<h2 id="pname">' + esc(name) + '</h2><small>' + esc(t("state_" + b.state)) + ' · ' + esc(L(b.now)) + '</small>';
+    // spinning first: it is the one thing in here that may need action
+    h += '<h3>🌀 ' + esc(t("panel_spin")) + '</h3>';
+    if (s) h += '<div class="spinbox"><b>' + esc(t("spin_" + s.rule)) + '</b><br>' + esc(L(s.detail)) + '<br><small>' + esc(t("evidence")) + ': ' + esc(L(s.evidence)) + '</small></div>';
+    else h += '<div class="spinbox ok">✓ ' + esc(d && d.notSpin ? L(d.notSpin) : t("no_spin")) + '</div>';
+    if (d && d.worker) h += '<p><small>' + esc(L(d.worker)) + '</small></p>';
+    if (d) {
+      h += '<h3>🧭 ' + esc(t("panel_direction")) + '</h3><dl>' +
+        '<dt>' + esc(t("panel_purpose")) + '</dt><dd>' + esc(L(d.purpose)) + '</dd>' +
+        '<dt>' + esc(t("panel_focus")) + '</dt><dd>' + esc(L(d.focus)) + '</dd>' +
+        '<dt>' + esc(t("panel_done_means")) + '</dt><dd>' + esc(L(d.doneMeans)) + '</dd></dl>' +
+        '<p><small>' + esc(t("panel_repo", d.repoShare)) + '</small></p>';
+      var nd = d.history.filter(function (x) { return x.outcome === "done"; }).length;
+      h += '<h3>📜 ' + esc(t("panel_history")) + ' · ' + esc(t("history_sum", { done: nd, canceled: d.history.length - nd })) + '</h3><ul class="rows">' +
+        d.history.map(function (x) {
+          return '<li><span class="tag ' + (x.outcome === "done" ? "ok" : "cx") + '">' + esc(t("outcome_" + x.outcome)) + '</span><span class="t">' + esc(L(x.title)) +
+            (x.pr ? '<br><small>PR ' + esc(x.pr) + ' · ' + esc(t("merge_unknown")) + '</small>' : '') +
+            (x.reason ? '<br><small>' + esc(L(x.reason)) + '</small>' : '') + '</span><span class="m">' + esc(t("ago", { t: age(D.now - x.at) })) + '</span></li>';
+        }).join("") + '</ul>';
+    } else {
+      h += '<p><small>' + esc(t("no_detail")) + '</small></p>';
+    }
+    panel.innerHTML = h; panel.hidden = false; scrim.hidden = false;
+    lastFocus = document.activeElement;
+    document.getElementById("pclose").focus();
+  }
+  function closeBot() { panel.hidden = true; scrim.hidden = true; if (lastFocus) lastFocus.focus(); }
+  document.addEventListener("click", function (ev) {
+    var go = ev.target.closest("button.go"); if (go) return OBM.toast(t("toast_open", { what: go.dataset.what }));
+    var bb = ev.target.closest("[data-bot]"); if (bb) return openBot(bb.dataset.bot);
+    if (ev.target.id === "pclose" || ev.target === scrim) closeBot();
   });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !panel.hidden) closeBot(); });
+  var m = location.hash.match(/bot=(\w+)/); if (m) openBot(m[1]);
 })();
 </script>
 </body>
