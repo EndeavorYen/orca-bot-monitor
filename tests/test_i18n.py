@@ -457,7 +457,7 @@ class ServeLanguageTest(unittest.TestCase):
         self.assertEqual(html_lang(page), "zh-Hant")
         status, _, body = self.get("/data?lang=xx&have=0")
         self.assertEqual((status, html_lang(json.loads(body)["html"])), (200, "zh-Hant"))
-        self.assertEqual(self.get("/xx/")[0], 404)
+        self.assertEqual(self.get("/xx/", follow=False)[:2], (302, "/zh-TW/"))
 
     def test_default_is_config_then_browser(self):
         self.start()

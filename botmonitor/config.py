@@ -12,8 +12,9 @@ import sys
 DEFAULTS = {
     # null uses the language default ("Bot team monitor").
     "title": None,
-    # "en" or "zh-TW". null follows the browser (Chinese -> zh-TW, else en);
-    # either way ?lang= and the reader's last choice on the page come first.
+    # "en" or "zh-TW". null: static files are written in English first, and
+    # --serve follows the browser (any Chinese -> zh-TW, else en). In --serve
+    # ?lang= and the reader's last choice on the page come before this setting.
     "language": None,
     # IANA zone name such as "Europe/Berlin"; null means the machine's local zone.
     "timezone": None,
@@ -77,15 +78,23 @@ def default_config_path():
     return os.path.join(root, "config.local.json")
 
 
-def load_config(path=None):
-    """Return the merged config. ``path=None`` tries config.local.json."""
+def load_config(path=None, warn=None):
+    """Return the merged config. ``path=None`` tries config.local.json.
+
+    ``warn(msg)`` receives warnings (default: print to stderr). A file whose top
+    level is not an object is ignored with a warning, like bad thresholds."""
+    warn = warn or (lambda msg: print(msg, file=sys.stderr))
     if path is None:
         path = default_config_path()
         if not os.path.exists(path):
             return copy.deepcopy(DEFAULTS)
     with open(path, encoding="utf-8") as fh:
-        cfg = _merge(DEFAULTS, json.load(fh))
-    validate_thresholds(cfg)
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        warn(f"warning: the config must be a JSON object (got {type(data).__name__}); using the defaults")
+        data = {}
+    cfg = _merge(DEFAULTS, data)
+    validate_thresholds(cfg, warn)
     return cfg
 
 
@@ -115,7 +124,10 @@ def validate_thresholds(cfg, warn=None):
     """Clamp the spinning thresholds in place; bad values fall back to the
     default with a warning instead of crashing later."""
     warn = warn or (lambda msg: print(msg, file=sys.stderr))
-    th = cfg.setdefault("thresholds", {})
+    if not isinstance(cfg.get("thresholds"), dict):
+        warn("warning: thresholds must be an object; using the defaults")
+        cfg["thresholds"] = copy.deepcopy(DEFAULTS["thresholds"])
+    th = cfg["thresholds"]
     for key in SPIN_KEYS:
         value = th.get(key)
         fixed = threshold(th, key)

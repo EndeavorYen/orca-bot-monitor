@@ -15,8 +15,8 @@ import argparse
 import copy
 import json
 import os
+import secrets
 import sys
-import tempfile
 
 from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
@@ -29,25 +29,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _warned = set()
 
 
+def warn_once(msg):
+    """Print a config warning once per process: --serve builds again on every refresh."""
+    if msg not in _warned:
+        _warned.add(msg)
+        print(msg, file=sys.stderr)
+
+
 def configured_language(args, cfg):
     """--lang, else the config's ``language`` read leniently ("zh_TW" -> "zh-TW"); unknown -> None with a warning."""
     if args.lang:
         return args.lang
     code, warning = config_language(cfg.get("language"))
-    if warning and warning not in _warned:
-        _warned.add(warning)
-        print(warning, file=sys.stderr)
+    if warning:
+        warn_once(warning)
     return code
 
 
 def load_inputs(args):
     """(config, snapshot). Demo mode never touches Orca or config.local.json unless --config is given."""
     if args.demo:
-        cfg = load_config(args.config) if args.config else copy.deepcopy(DEFAULTS)
+        cfg = load_config(args.config, warn=warn_once) if args.config else copy.deepcopy(DEFAULTS)
         snap = load_demo(args.fixture) if args.fixture else load_demo()
         cfg = {**cfg, "title": snap.get("title") or cfg["title"]}
     else:
-        cfg = load_config(args.config)
+        cfg = load_config(args.config, warn=warn_once)
         snap = collect(cfg)
     return {**cfg, "language": configured_language(args, cfg)}, snap
 
@@ -112,7 +118,7 @@ def run_server(args):
     live = {"poll": live_server.POLL_SECONDS, "ttl": ttl}
 
     try:
-        cfg = copy.deepcopy(DEFAULTS) if args.demo and not args.config else load_config(args.config)
+        cfg = copy.deepcopy(DEFAULTS) if args.demo and not args.config else load_config(args.config, warn=warn_once)
     except Exception:
         cfg = copy.deepcopy(DEFAULTS)
     configured = configured_language(args, cfg)
@@ -131,9 +137,10 @@ def run_server(args):
 def write_atomic(path, text):
     """Write to a temp file in the same folder, then rename: a reader sees the old page or the new one."""
     folder = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=folder)
+    # Not mkstemp: it creates the file 0600. A plain open() respects the umask like any other file.
+    tmp = os.path.join(folder, f".{secrets.token_hex(8)}.tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with open(tmp, "x", encoding="utf-8") as fh:
             fh.write(text)
         os.replace(tmp, path)
     except BaseException:

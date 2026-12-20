@@ -10,9 +10,11 @@ Languages: every page lives at ``/<lang>/`` (``/en/``, ``/zh-TW/``,
 ``/pseudo/``), so the page's own relative ``data`` requests stay in that
 language. ``/`` redirects there, choosing ``?lang=`` > the reader's last
 click on the switch (a cookie) > config ``language`` > the browser language;
-``/zh-TW`` (no slash) and other spellings redirect too. Every language is
-rendered from the same cached read, so switching language never reads Orca
-again.
+``/zh-TW`` (no slash) and other spellings redirect too, and so does any
+path that is not a page (``/fr/``, ``/zh-TW//``): to the page ``/`` would pick.
+The server never writes the cookie: only a click on the switch does (see
+``assets/lang.js``). Every language is rendered from the same cached read, so
+switching language never reads Orca again.
 """
 import html
 import http.cookies
@@ -34,6 +36,8 @@ DEFAULT_TTL = 30
 MIN_TTL = 5
 POLL_SECONDS = 10
 APP_ID = "orca-bot-monitor"
+# Paths a request can end in once the language prefix is taken off; anything else goes to the default page.
+ROUTES = ("/", "/index.html", "/data", "/favicon.ico", "/healthz")
 
 
 class PageCache:
@@ -165,6 +169,10 @@ def make_handler(cache, waiting_page, port_ref):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
 
+        def _to_default(self, asked, accept, chosen):
+            """The redirect ``/`` makes. Always a fixed ``/<lang>/`` (nothing from the request is echoed)."""
+            return self._redirect(f"/{cache.language(asked, accept, chosen)}/")
+
         def do_GET(self):
             try:
                 self._route()
@@ -183,13 +191,15 @@ def make_handler(cache, waiting_page, port_ref):
                 chosen = self._cookie(LANG_COOKIE)
                 parts = path.split("/")  # "/zh-TW/data" -> ["", "zh-TW", "data"]
                 code = known_language(parts[1]) if len(parts) > 1 else None
+                rest = "/" + "/".join(parts[2:]) if code else path
+                if rest not in ROUTES:  # "/fr/", "/zh-TW//", "/nope": the page "/" would pick
+                    return self._to_default(asked, accept, chosen)
                 if code:
                     if parts[1] != code or len(parts) == 2:  # "/ZH_tw/..." or "/zh-TW": one canonical URL
-                        rest = "/".join(parts[2:])
-                        return self._redirect(f"/{code}/{rest}" + (f"?{url.query}" if url.query else ""))
-                    lang, path = code, "/" + "/".join(parts[2:])
+                        return self._redirect(f"/{code}{rest}" + (f"?{url.query}" if url.query else ""))
+                    lang, path = code, rest
                 elif path in ("/", "/index.html"):
-                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/")
+                    return self._to_default(asked, accept, chosen)
                 else:
                     lang = cache.language(asked, accept, chosen)
             if path in ("/", "/index.html"):
