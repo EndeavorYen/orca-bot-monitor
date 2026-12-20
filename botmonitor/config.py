@@ -58,6 +58,32 @@ DEFAULTS = {
     "in_flight_run_statuses": ["dispatching", "running", "queued", "pending", "starting", "in_progress"],
     "skipped_run_statuses": ["skipped_precheck", "skipped"],
     "failed_run_statuses": ["dispatch_failed", "failed", "error"],
+    # Token usage (model only for now; see botmonitor/usage.py). Reads only the
+    # usage fields of local agent logs (ids, time, model, token counts, session
+    # and cwd), never message text. enabled: false reads nothing at all.
+    "usage": {
+        "enabled": True,
+        # null: ~/.claude/projects (and $CLAUDE_CONFIG_DIR, Orca's Claude
+        # profiles); ~/.codex/sessions (and $CODEX_HOME, Orca's Codex home).
+        "claude_dirs": None,
+        "codex_dirs": None,
+        # Periods summed in the model, in days.
+        "periods_days": [7, 30],
+        # Per-file cache (size + mtime). Relative paths are relative to monitor.py. null: memory only.
+        "cache": "out/.usage-cache.json",
+        # Stop reading new logs after this many seconds per build; the rest is
+        # read on the next build (coverage says so meanwhile).
+        "read_budget_seconds": 10,
+        # Public `orca orchestration worker-show` calls per build to learn a dispatch's worktree.
+        "cli_lookups_per_build": 24,
+        # Experimental, opt-in: also read Orca's internal databases (read-only).
+        "orca_internal": False,
+        # null: Orca's data folder for this OS.
+        "orca_data_dir": None,
+    },
+    # API prices for the cost estimate, per `per_tokens` tokens. null: no cost,
+    # only token counts. See config.example.json; fill in real prices yourself.
+    "prices": None,
 }
 
 

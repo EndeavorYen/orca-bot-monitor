@@ -69,6 +69,19 @@ The model also carries three things per bot that a later page version will show.
 
 Never spinning: a paused bot (every rule). For S1 and S3, a task in Needs you, a task Waiting with an enabled schedule linked or a monitoring note (S1 then ignores that schedule's runs; if the link does not match a known schedule, S1 stays quiet for the bot), a snoozed task, or a Planned task you paused (the pause wording rules apply to Planned only, as elsewhere on the page). Skipped runs (`skipped_precheck`) are not wake-ups. A live helper that has gone quiet stays "helper may be stuck" and is not S1. The model says why a check did not apply (`spin.excluded`, `spin.s1_excluded`, `spin.item_exclusions`: `needs_you`, `watching`, `owner_paused`, `live_worker`, `bot_paused`). S2 only looks at runs from the last 7 days and needs the newest failure within 24 h, so a schedule that runs less often than every 24 h may not trigger it. Spinning thresholds must be whole numbers of at least 1; other values fall back to the default with a warning. With `--redact`, titles, cancel reasons, purpose, done-means, repo names and PR numbers are left out of the model.
 
+### Token usage and cost (data only, not shown yet)
+
+The model also carries `usage`: tokens and an estimated cost per dispatch, task, bot and period (7 and 30 days), how much of it could be tied to a bot (coverage), and where each number came from. A later page will show it. The design is in [`docs/design/manager-view.md`](docs/design/manager-view.md) §2.3 and §3.1.
+
+- **Source**: the agents' own local session logs: Claude Code (`~/.claude/projects`, `$CLAUDE_CONFIG_DIR`, Orca's Claude profiles) and Codex (`~/.codex/sessions`, `$CODEX_HOME`, Orca's Codex home). Only these fields are read: message id, request id, time, model, the token counts (with service tier and speed), the session id and the working folder (`cwd`). **Message text is never kept, cached or output.** `"usage": {"enabled": false}` turns the whole reader off: no log, database or CLI call is touched.
+- **Counted once**: one message is often written as several rows (one per content block) and can also appear in another log (a subagent, a resumed or forked session); rows with the same message id and request id count once. For Codex, a repeated `token_count` total is not new usage, and a fork's copied rows count once.
+- **Tied to a dispatch by time**: a message counts for a dispatch when its time falls inside the dispatch's window (`startedAt` to `settledAt` on the task's dispatch link; still open means "until now") and its working folder is inside the dispatch's worktree (from `orca orchestration worker-list` / `worker-show`, at most `cli_lookups_per_build` calls per build, cached). One worker session often serves several dispatches, so a session's total is never used. A message that falls in no window, or in more than one, goes to **unattributed**, and is never spread over bots; the model says why: `outside_window` (its session or folder belongs to dispatches, but not at that time), `not_a_dispatch` (no dispatch knows its session or folder, such as your own chats or a bot's home chat) or `ambiguous`. Times in logs (UTC text) and in Orca (epoch ms, or UTC text without a zone) are compared as UTC.
+- **Task and bot** totals are the sums of their dispatches. **Coverage** is the share of all tokens in the period that could be tied to a dispatch.
+- **Cost** is an estimate at API prices, not a bill: `tokens × price` per token type (input, output, cache read, cache write 5 min, cache write 1 h) from the `prices` table in `config.local.json`, which you fill in from the provider's price page (`as_of` is the day you copied it; older than 90 days is flagged). A model with a `variants` entry for `fast` (or a service tier) uses that price for such messages. A model, or a token type, missing from the table is **unpriced**: its tokens are listed but left out of the cost, never counted as 0. Without a table there are only token counts. `config.example.json` has a made-up table with made-up model names.
+- **Known limit of the public path**: another session working in the same folder at the same time (for example a coordinator in a worker's worktree) counts for that dispatch, because only the folder and the time are known.
+- **Orca's internal databases** (experimental, opt-in with `"orca_internal": true`): read-only, they add the dispatch's agent session ids (so a session that moved to another folder still counts, `/clear` is followed, and a session that belongs to another Orca session is no longer counted just for sharing the folder), worktrees, and dispatches the task list no longer shows. Numbers found only this way are marked experimental and their share of coverage is shown separately. A missing database, table or column only lowers coverage (`internal_source` is `ok`, `partial` or `unavailable`, with the missing parts listed).
+- **Speed**: each log is cached by size and modification time in `out/.usage-cache.json`; a log that grew is read from where the last read stopped, and logs last written before the period are not opened. A cold read stops after `read_budget_seconds` and finishes on the next builds (the model then says `complete: false`), so `--serve` stays within its read interval.
+
 Plain words throughout: a running agent session is a *helper* (分身), an Orca item is a *task* (工作). Notes shown on the page have links, ids and hashes removed.
 
 ## Install
@@ -116,6 +129,8 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 | `bot_aliases` | `{}` | other names a bot goes by in notes, e.g. `{"Juno": ["JN"]}` |
 | `humans` | `[]` | people's names; a wait note naming one counts as waiting on a person |
 | `event_cache` | `"out/.event-cache.json"` | cache for task events; `null` turns it off |
+| `usage` | see `botmonitor/config.py` | token usage reader: `enabled` (`true`; `false` reads nothing), `claude_dirs` / `codex_dirs` (`null`: the usual places), `periods_days` (`[7, 30]`), `cache` (`"out/.usage-cache.json"`), `read_budget_seconds` (10), `cli_lookups_per_build` (24), `orca_internal` (`false`; experimental), `orca_data_dir` (`null`: this OS's Orca folder) |
+| `prices` | `null` | API prices for the cost estimate: `as_of`, `currency`, `per_tokens` (1,000,000) and `models` → `{"input", "output", "cache_read", "cache_write_5m", "cache_write_1h", "variants": {"fast": {...}}}`; see `config.example.json` (made-up prices) |
 | `ok_run_statuses`, `in_flight_run_statuses`, `skipped_run_statuses`, `failed_run_statuses` | see `botmonitor/config.py` | how run statuses are read; an unknown status counts as still running unless it contains fail, error, timeout, abort or crash |
 
 ## Live mode: always fresh when you open it
@@ -156,6 +171,7 @@ This repository is public. Real data must stay on your machine:
 - Generated pages and screenshots of real data go in `out/`, which is git-ignored.
 - `demo/` and `docs/` contain only made-up data with generic task titles.
 - `--redact` hides titles and notes, so you can share a screenshot.
+- The token usage reader takes only ids, times, model names, token counts, session ids and working folders from agent logs, never message text; its cache stays in `out/`. `"usage": {"enabled": false}` turns it off.
 - `scripts/privacy_check.py` scans every tracked file, and with `--commits` every commit message as well. It looks for email addresses, home-directory paths, token-shaped strings, UUIDs, long hex ids and Orca dispatch ids. It also reads a local, git-ignored `.privacy-denylist` with one term per line, where you can list your real bot names, product names and host names. See `.privacy-denylist.example`. CI runs the check on every push.
 
 Before you push, run:
@@ -172,6 +188,7 @@ python3 scripts/privacy_check.py --commits
 - `botmonitor/rules.py`: the structured-first rules (owner decisions, pauses, watched waits, references) and their text fallbacks
 - `botmonitor/render.py`, `office.py`, `assets/`: the HTML, the pixel sprites, the CSS and JS
 - `botmonitor/serve.py`: `--serve` mode, the local server and the rate-limited page cache
+- `botmonitor/usage.py`: token usage from agent logs, deduped, tied to dispatches by time, priced; coverage and sources
 - `scripts/screenshots.py`: screenshots of each view with headless Chrome or Chromium (`--mobile`, `--dark`)
 - `demo/usage/`: a made-up fixture with the shapes of agent session logs (Claude Code, Codex) and of the Orca dispatch rows, for the token usage reader that later versions add; `shapes.json` lists the fields the reader relies on (see [`demo/usage/README.md`](demo/usage/README.md))
 - `scripts/usage_shape_check.py`: checks this machine's real logs and Orca data against `demo/usage/shapes.json`, read-only; prints only field names and counts (`--orca-cli`, `--orca-internal`)
@@ -185,6 +202,7 @@ python3 scripts/privacy_check.py --commits
 - **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
 - **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉（原本頁面最下方的長說明已移到那裡）；每張卡片自帶一行原因。
 - **紀錄、方向與空轉（目前只在資料裡，畫面還沒顯示）**：每個 bot 的 14 天紀錄（完成／取消、PR 與 Orca 記下的 PR 狀態、取消原因、耗時）；方向只並列事實、不打分數（用途、進行中工作與「完成的定義」、最近 PR 集中在哪些 repo）；空轉三條規則 S1（24 小時內真的叫醒 agent ≥ 3 次但工作都沒動）、S2（同一個定時工作最近 3 次都失敗）、S3（同一件工作 48 小時內、最後一次狀態變更之後 ≥ 4 個分身結束且沒產出 PR；你在該工作上有任何動作就重新計算，不算進展）。門檻在 `thresholds` 的 `spin_runs`、`spin_failures`、`spin_attempts`、`spin_window_hours`。有監看的等待、等你回答、你暫停（只看 Planned）或 snooze、bot 暫停、`skipped_precheck` 都不算空轉；沒有監看的等待仍可能算進 S1。少於每 24 小時跑一次的定時工作可能不會觸發 S2。只讀 Orca，不呼叫 `gh`。
+- **用量與花費（目前只在資料裡，畫面還沒顯示）**：讀 agent 自己的本機紀錄（Claude Code、Codex），只取訊息 id、request id、時間、model、token 數、session id 與工作資料夾，**不讀、不存、不輸出任何訊息文字**；`"usage": {"enabled": false}` 完全關閉。同一則訊息多列只算一次；每則訊息依時間落在哪個 dispatch 的時間窗、且工作資料夾在該 dispatch 的 worktree 裡，才算給那個 dispatch（工作與 bot 是 dispatch 的加總），落不進或同時落進多個窗的列為「無法歸屬」，不攤給任何 bot，並算出覆蓋率。花費是「以 API 價格估算」，價格表放在 `config.local.json` 的 `prices` 並寫上 `as_of`；表上沒有的 model 標「未定價」、不算進總額（不是算 0）。Orca 內部資料庫是實驗性、需手動開啟（`"orca_internal": true`）的唯讀備援，缺資料庫、缺表或缺欄位時只會讓覆蓋率變低。
 - **時間軸（歷史）**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
 - **Windows**：把本文的 `python3` 換成 `python`（或 `py`）。Orca 的輸出一律以 UTF-8 讀取，系統碼頁是 cp950 也能正常執行，不需要設 `PYTHONUTF8=1` 或 `chcp 65001`。
 - **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 預設顯示中文介面（也接受 `zh_TW`、`zh-tw`、`zh`、`EN` 等寫法；不認得的值會印一行警告並用預設語言）；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
