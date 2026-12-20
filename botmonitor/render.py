@@ -558,7 +558,35 @@ def render_timeline(model, t, clock):
 
 # ---------------------------------------------------------------- page
 
-def render_page(model, refresh=0, demo=False):
+LIVE_STRING_KEYS = ("live_age", "live_sec", "live_min", "live_loading", "live_error", "live_nodata", "live_offline", "live_note")
+LIVE_STATE_SLOT = 'data-state=""'
+
+
+def render_live_bar(t, live):
+    """Status line for ``--serve`` mode. The server fills ``data-state`` per request."""
+    attrs = "".join(f' data-{k.replace("_", "-")}="{e(t[k])}"' for k in LIVE_STRING_KEYS)
+    return (f'<div id="live" class="live" role="status" aria-live="polite" data-poll="{int(live["poll"])}"'
+            f' data-ttl="{int(live["ttl"])}" {LIVE_STATE_SLOT}{attrs}>'
+            f'<span class="live-dot" aria-hidden="true"></span><span class="live-text">{e(t["live_loading"])}</span>'
+            f'<span class="live-note">{e(t["live_note"].format(ttl=int(live["ttl"])))}</span></div>')
+
+
+def render_waiting_page(language, title, live):
+    """Shown in ``--serve`` mode until the first Orca read succeeds."""
+    t = strings(language)
+    title = title or t["default_title"]
+    return (
+        f'<!DOCTYPE html><html lang="{t["html_lang"]}"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<meta name="color-scheme" content="light dark"><title>{e(title)}</title>'
+        f'<style>{_asset("style.css")}</style></head><body>'
+        f'<header class="top"><div class="titles"><h1>{e(title)}</h1>'
+        f'<p class="sub">{e(t["source"])}</p></div></header>{render_live_bar(t, live)}'
+        f'<div id="tip" role="status" hidden></div><script>{_asset("app.js")}</script></body></html>')
+
+
+def render_page(model, refresh=0, demo=False, live=None):
+    """``live`` (``{"poll": s, "ttl": s}``) switches to ``--serve`` mode: no meta refresh, a live status line."""
     t = strings(model["language"])
     clock = Clock(model["now"], model.get("timezone"), t)
     title = model["title"] or t["default_title"]
@@ -567,7 +595,7 @@ def render_page(model, refresh=0, demo=False):
         notes.append(t["redacted"])
     if demo:
         notes.append(t["demo"])
-    meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
+    meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh and not live else ""
     tabs = [("report", t["tab_report"]), ("office", t["tab_office"]), ("timeline", t["tab_timeline"])]
     tab_html = "".join(
         f'<button type="button" role="tab" id="tab-{k}" aria-controls="panel-{k}" data-tab="{k}"'
@@ -583,6 +611,7 @@ def render_page(model, refresh=0, demo=False):
         f'<style>{_asset("style.css")}</style></head><body>'
         f'<header class="top"><div class="titles"><h1>{e(title)}</h1>'
         f'<p class="sub">{e(" · ".join(notes))}</p></div>{render_headline(model, t)}</header>'
+        f'{render_live_bar(t, live) if live else ""}'
         f'<nav class="tabs" role="tablist">{tab_html}</nav>'
         f'<main>{panels}</main><div id="tip" role="status" hidden></div>'
         f'<script>{_asset("app.js")}</script></body></html>')
