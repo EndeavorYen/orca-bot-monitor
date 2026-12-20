@@ -98,16 +98,31 @@ export function langFor(setting: unknown, locale: string): Lang {
   return /^zh\b/i.test(locale) ? 'zh-TW' : 'en'
 }
 
+/** Real failures of the orca CLI only, never a path that merely has an "orca" folder in it:
+ *  - the orca command itself not found (spawn, cmd.exe, a shell, or Python's FileNotFoundError naming it);
+ *  - a bare "[WinError 2]" with no file name, which is what monitor.py prints when it cannot start orca;
+ *  - monitor.py's "`bot list` did not print JSON (exit N)";
+ *  - Python's subprocess timeout for a command list that starts with orca. */
+const ORCA_FAILURE = [
+  /\bspawn orca(?:\.exe|\.cmd)? ENOENT\b/i,
+  /'orca(?:\.exe)?' is not recognized/i,
+  /(?:^|\s)orca(?:\.exe)?: (?:command )?not found/i,
+  /No such file or directory: '(?:[^']*[\\/])?orca(?:\.exe)?'/i,
+  /^\[WinError 2\][^:]*$/,
+  /^`[^`]+` did not print JSON \(exit -?\d+\)$/,
+  /TimeoutExpired: Command '\['(?:[^']*[\\/])?orca(?:\.exe)?'.*timed out after/i
+]
+
 /** What a failure most likely means, from the error text monitor.py, Python or Node gave. */
 export function errorKind(error: string): ErrorKind {
   if (/EINVAL/.test(error)) return 'pythonCmd'
+  // Before the python check: "'orca' is not recognized" is about orca, not Python.
+  if (ORCA_FAILURE.some((re) => re.test(error))) return 'orca'
   if (/spawn .*ENOENT|is not recognized|command not found|Python was not found|Python command setting/i.test(error)) return 'python'
   if (/can't open file|monitor\.py not found|monitor\.py.*(No such file|Errno 2)|folder setting/i.test(error)) return 'monitor'
   if (/^timed out/i.test(error)) return 'timeout'
   if (/^output too large/i.test(error)) return 'tooLarge'
   if (/^unexpected output/i.test(error)) return 'unexpected'
-  // "orca" alone, not as part of a name such as orca-bot-monitor.
-  if (/WinError 2|did not print JSON|(?<![\w-])orca(?:\.exe)?(?![\w-])/i.test(error)) return 'orca'
   return 'other'
 }
 

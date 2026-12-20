@@ -52,7 +52,7 @@ Find them under **Settings → Plugins → Bot Monitor Inbox**.
 | Demo data (`demo`) | off | Shows the made-up demo inbox instead of your bots. The panel and the status bar say "Demo" while it is on. |
 | Full page (`fullPage`) | empty | Where "Open full page" goes. Use the address `python monitor.py --serve` prints (for example `http://127.0.0.1:8765/`), which opens in your browser, or the path of the page `python monitor.py` writes (`out/index.html`), which the panel shows for you to open by hand (Orca only opens web links). Empty: the panel says it is not set up. |
 | Refresh every (`refreshSeconds`) | 300 | How often the status bar reads again, from 60 to 3600 seconds. A change applies at once. |
-| Language (`language`) | Follow Orca | `en` or `zh-TW` to pick one |
+| Language (`language`) | Follow Orca | `en` or `zh-TW` to pick one. With *Follow Orca*, the status bar uses your system language until the panel first opens, then Orca's: Orca tells panels its language but not workers. A set language applies to the status bar at once. |
 
 The rules and the local config (`config.local.json`, thresholds, owner name and so on) are the monitor's own. The plugin passes nothing but `--json` (and `--demo`).
 
@@ -87,7 +87,7 @@ status bar  <--statusBar.update--  worker
 ```
 
 - **One source of truth**: `monitor.py --json` (`botmonitor/render.py` `inbox_view`) prints the cards and the folded sections, worded in every language. The plugin only picks a language and lays them out. No rule lives in TypeScript.
-- **Checks**: the worker checks the whole shape of what `monitor.py` printed (both languages, one text per card, matching counts, lists that are lists) before it uses it. Anything else is an "unexpected output" error, never a crash. It clips long titles and reasons and keeps only `http(s)` card links.
+- **Checks**: the worker checks the whole shape of what `monitor.py` printed (both languages, one text per card, matching counts, lists of objects) before it uses it. Anything else is an "unexpected output" error, never a crash. It clips long titles, reasons, names and commands and keeps only `http(s)` card links.
 - **Reads**: the status bar reads every *Refresh every* seconds. Panel reads reuse a 30-second cache, the same TTL as `--serve`. Only one Python process runs at a time, and parallel requests share it.
 - **Compatibility**: fields are only ever added to the JSON. When an older `monitor.py` has no sections, the panel shows the cards only. `spinning` (PR-4) and `spend` (M-4) are optional blocks the panel picks up when they appear.
 

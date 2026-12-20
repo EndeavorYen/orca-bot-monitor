@@ -7,6 +7,7 @@ import {
   Button,
   Callout,
   Code,
+  CodeView,
   Collapsible,
   EmptyState,
   env,
@@ -256,7 +257,8 @@ function FullPageAction({ page }: { page: FullPage | undefined }) {
         <Text size="xs" muted>
           {t.fullPageFile}
         </Text>
-        <Code block>{page.path}</Code>
+        {/* CodeView wraps a long path instead of scrolling its tail out of sight. */}
+        <CodeView code={page.path} wrap />
       </Stack>
     )
   }

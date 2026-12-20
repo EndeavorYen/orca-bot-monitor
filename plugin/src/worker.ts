@@ -84,6 +84,10 @@ export function checkInbox(inbox: unknown): string | null {
     if (inbox[key] !== undefined && !isArray(inbox[key])) return `${key} is not a list`
   }
   if (inbox.spinning !== undefined && inbox.spinning !== null && !isArray(inbox.spinning)) return 'spinning is not a list'
+  for (const key of [...LISTS, 'spinning'] as const) {
+    const rows = inbox[key]
+    if (isArray(rows) && !rows.every(isObject)) return `a ${key} row is not an object`
+  }
   for (const l of LANGS) {
     const text = inbox.text[l]
     if (!isObject(text)) return `no ${l} text`
@@ -95,6 +99,7 @@ export function checkInbox(inbox: unknown): string | null {
       if (isArray(rows) && rows.length && (!isArray(text[key]) || (text[key] as unknown[]).length !== rows.length)) {
         return `${l} ${key} do not match`
       }
+      if (isArray(text[key]) && !(text[key] as unknown[]).every(isObject)) return `a ${l} ${key} row is not an object`
     }
   }
   return null
@@ -102,7 +107,26 @@ export function checkInbox(inbox: unknown): string | null {
 
 /** Long monitor text stays readable in a sidebar: titles and reasons are cut, links checked. */
 export function tidyInbox(inbox: Inbox): Inbox {
-  const out: Inbox = { ...inbox, cards: inbox.cards.map((c) => ({ ...c, link: webLink(c.link) })) }
+  const name = (v: string | null) => (v === null ? null : clip(v, 80))
+  const out: Inbox = {
+    ...inbox,
+    cards: inbox.cards.map((c) => ({
+      ...c,
+      bot: clip(c.bot, 80),
+      target: name(c.target),
+      command: c.command === null ? null : clip(c.command, 300),
+      link: webLink(c.link)
+    }))
+  }
+  // Row names (bot, target, name) are clipped like card names; other row fields are numbers or kinds.
+  const names = <T,>(rows: T[] | null | undefined): T[] | null | undefined =>
+    rows?.map((r) => {
+      const o: Record<string, unknown> = { ...(r as Record<string, unknown>) }
+      for (const k of ['bot', 'target', 'name']) if (typeof o[k] === 'string') o[k] = clip(o[k], 80)
+      return o as T
+    }) ?? rows
+  for (const key of LISTS) if (inbox[key] !== undefined) (out as unknown as Record<string, unknown>)[key] = names(inbox[key] as unknown[])
+  if (inbox.spinning !== undefined) out.spinning = names(inbox.spinning)
   out.text = { ...inbox.text }
   const cut = <T,>(rows: T[] | undefined): T[] | undefined =>
     rows?.map((r) => {

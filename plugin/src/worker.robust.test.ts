@@ -205,15 +205,14 @@ test('a python setting that is not text is an error', async () => {
   assert.equal(errorKind(errorOf(await main.runMonitor('python', 7, false))), 'monitor')
 })
 
-test('error kinds: the Store python stub, and paths that only contain "orca"', () => {
+test('error kinds: the Store python stub, and paths that only contain "orca-bot-monitor"', () => {
   assert.equal(
     errorKind('Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut'),
     'python'
   )
   assert.equal(errorKind("python: can't open file 'D:\\orca-bot-monitor\\monitor.py'"), 'monitor')
   assert.equal(errorKind('ValueError: bad date in D:\\code\\orca-bot-monitor\\monitor.py'), 'other')
-  assert.equal(errorKind('FileNotFoundError: [WinError 2] orca'), 'orca')
-  assert.equal(errorKind("'orca' is not a command"), 'orca')
+
   assert.equal(errorKind('spawn EINVAL'), 'pythonCmd')
 })
 
@@ -321,4 +320,64 @@ test('an older monitor.py without lists gives an answer that is plain JSON (no u
   if (!r.ok) return
   assert.deepEqual(JSON.parse(JSON.stringify(r)), r)
   assert.equal('team' in r.inbox.text.en, false)
+})
+
+test('orca errors are real orca CLI failures, never a path with an orca folder in it', () => {
+  // Real orca CLI failures, as monitor.py, Python, cmd.exe or a shell print them.
+  for (const e of [
+    '[WinError 2] The system cannot find the file specified',
+    '[WinError 2] 系統找不到指定的檔案。',
+    "[Errno 2] No such file or directory: 'orca'",
+    "[Errno 2] No such file or directory: '/usr/local/bin/orca'",
+    '`bot list` did not print JSON (exit 1)',
+    "'orca' is not recognized as an internal or external command",
+    'sh: orca: command not found',
+    'spawn orca ENOENT',
+    "TimeoutExpired: Command '['orca', 'bot', 'list', '--json']' timed out after 180 seconds"
+  ]) {
+    assert.equal(errorKind(e), 'orca', e)
+  }
+  // Paths with an orca folder (like Orca's own app data or workspaces) are not orca failures.
+  const cases: [string, string][] = [
+    ["python: can't open file 'D:\\data\\orca\\workspaces\\x\\monitor.py': [Errno 2] No such file or directory", 'monitor'],
+    ['monitor.py not found in D:\\data\\Roaming\\orca\\x', 'monitor'],
+    ['spawn D:\\data\\orca\\python\\python.exe ENOENT', 'python'],
+    ["'D:\\data\\orca\\py.exe' is not recognized as an internal or external command", 'python'],
+    ['/srv/orca/bin/python3: command not found', 'python'],
+    ['ValueError: bad date in /srv/orca/monitor/config.local.json', 'other'],
+    ["FileNotFoundError: [WinError 2] The system cannot find the file specified: 'D:\\data\\orca\\demo\\snapshot.json'", 'other'],
+    ["[Errno 2] No such file or directory: '/srv/orca/demo/snapshot.json'", 'other'],
+    ['KeyError: orca', 'other'],
+    ['timed out after 90 s', 'timeout']
+  ]
+  for (const [e, kind] of cases) assert.equal(errorKind(e), kind, e)
+})
+
+test('every list row must be an object', async () => {
+  const bad = clone(demoInbox) as unknown as Record<string, unknown[]> & { text: Record<string, Record<string, unknown[]>> }
+  bad.attention[0] = 'not a row'
+  assert.equal(errorOf(await run(printing(okJson(bad)))), 'unexpected output from monitor.py: a attention row is not an object')
+  const badText = clone(demoInbox) as unknown as { text: Record<string, Record<string, unknown[]>> }
+  badText.text['zh-TW'].team[0] = null
+  assert.equal(main.checkInbox(badText), 'a zh-TW team row is not an object')
+})
+
+test('bot, target, command and name are clipped', async () => {
+  const inbox = clone(demoInbox)
+  inbox.cards[1].bot = 'B'.repeat(500)
+  inbox.cards[1].target = 'T'.repeat(500)
+  inbox.cards[1].command = 'orca bot item show ' + '9'.repeat(1000)
+  inbox.team![0].name = 'N'.repeat(500)
+  inbox.attention![0].bot = 'A'.repeat(500)
+  const r = await run(printing(okJson(inbox)))
+  assert.ok(r.ok, errorOf(r))
+  if (!r.ok) return
+  assert.equal(r.inbox.cards[1].bot.length, 80)
+  assert.equal(r.inbox.cards[1].target?.length, 80)
+  assert.equal(r.inbox.cards[1].command?.length, 300)
+  assert.equal(r.inbox.team![0].name.length, 80)
+  assert.equal(r.inbox.attention![0].bot.length, 80)
+  // Short values and nulls are untouched.
+  assert.equal(r.inbox.cards[0].target, null)
+  assert.equal(r.inbox.cards[0].command, 'orca bot item show 153')
 })

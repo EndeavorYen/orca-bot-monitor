@@ -71,3 +71,9 @@ Not captured: the folded sections opened, dark theme and real (non-demo) data. O
 (`--act`) and dark theme need Orca's window hidden. Real data is never committed. The rows inside
 the sections (title, the whole reason on its own line, then the age) are checked in
 `plugin/src/panel.test.tsx`.
+
+## Final round
+
+| State | Images |
+| --- | --- |
+| Full page set to a long file path: the path wraps in the code view instead of scrolling its tail out of sight | `r2-fullpage-file-long-en-280.png` |

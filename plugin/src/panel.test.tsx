@@ -156,7 +156,8 @@ test('open full page: a web address opens, a file is shown, nothing set says whe
       assert.ok(view.find({ text: 'http://127.0.0.1:8765/' }), dump(view))
     }],
     [{ kind: 'file', path: 'C:\\demo\\out\\index.html' }, async (view) => {
-      assert.ok(dump(view).includes('{"type":"Code","props":{"block":true},"children":["C:\\\\demo\\\\out\\\\index.html"]}'), dump(view))
+      // Shown in a code view that wraps, so a long path never hides its tail.
+      assert.ok(dump(view).includes('"type":"CodeView","props":{"code":"C:\\\\demo\\\\out\\\\index.html","wrap":true'), dump(view))
       assert.equal(view.find({ text: 'Open full page' }), null)
     }],
     [{ kind: 'none' }, async (view) => {
