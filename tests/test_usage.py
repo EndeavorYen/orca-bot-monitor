@@ -557,7 +557,8 @@ class ShapeContractTests(unittest.TestCase):
                 continue  # row kinds, see row_kind in shapes.json
             self.assertTrue(any(f == field or f.startswith(field + ".") for f in codex), field)
         for table, (db, cols) in usage.INTERNAL.items():
-            self.assertLessEqual(set(cols), set(spec["orca_internal"][db][table]), table)
+            cols = set(cols) | set(usage.INTERNAL_OPTIONAL.get(table, ()))
+            self.assertLessEqual(cols, set(spec["orca_internal"][db][table]), table)
 
 
 class MonitorTests(UsageCase):
@@ -705,6 +706,19 @@ class WindowTests(UsageCase):
         self.assertNotIn("ctx_fxc2", self.week(m)["dispatches"])
         self.assertEqual(self.week(m)["unattributed"]["reasons"]["outside_window"], 22 + 550 + 340)
 
+    def test_stopped_link_is_asked_once(self):
+        snap = copy.deepcopy(self.snap)
+        snap["items"]["b-fx3"][0]["links"][1]["state"] = "stopped"  # ctx_fxc2, settledAt null
+        public = copy.deepcopy(self.public)
+        public["worker_show"]["ctx_fxc2"]["dispatch"]["completedAt"] = None
+        orca = FakeOrca(public)
+        for later in (0, 11, 22, 60):
+            self.build(snap=snap, now=NOW + later * 60 * 1000, run=orca)
+        asked = [c for c in orca.calls if c[1] == "worker-show" and c[3] == "ctx_fxc2"]
+        self.assertEqual(len(asked), 1)
+        # A live link without completedAt is still asked again.
+        self.assertGreater(len([c for c in orca.calls if c[1] == "worker-show" and c[3] == "ctx_fxa1"]), 1)
+
 
 class PeriodGapTests(UsageCase):
     def test_thirty_days_on_the_public_path_is_never_complete(self):
@@ -724,6 +738,63 @@ class PeriodGapTests(UsageCase):
         m = self.build(self.cfg(internal=True))
         self.assertEqual(m["periods"]["30d"]["gaps"], [])
         self.assertTrue(m["complete"])
+
+
+class InternalOnlyWindowTests(UsageCase):
+    """ctx_fxe1 is known only to the internal tables. Its window ends at the later of
+    dispatch_contexts.completed_at and bot_work.closed_at (review round 2, N1)."""
+
+    def setUp(self):
+        super().setUp()
+        build_internal_dbs(self.orca)
+        self.sql("orchestration.db", "UPDATE dispatch_contexts SET completed_at = '2031-03-04 09:05:00' WHERE id = 'ctx_fxe1'")
+
+    def sql(self, db, statement, *args):
+        con = sqlite3.connect(os.path.join(self.orca, db))
+        con.execute(statement, args)
+        con.commit()
+        con.close()
+
+    def test_work_after_completed_at_but_before_closed_at_counts(self):
+        # msg_fxe01 (09:10) is after completed_at (09:05) and before bot_work.closed_at (09:30).
+        m = self.build(self.cfg(internal=True))
+        w = self.week(m)
+        self.assertEqual(w["dispatches"]["ctx_fxe1"]["total_tokens"], EPSILON)
+        self.assertEqual(w["dispatches"]["ctx_fxe1"]["end"], 1930383000000)
+        self.assertEqual(m["sources"]["orca_internal"]["added_without_end"], 0)
+        self.assertEqual(m["periods"]["30d"]["gaps"], [])
+        self.assertTrue(m["complete"])
+
+    def test_no_closed_at_is_a_gap_not_complete(self):
+        self.sql("bot-work.sqlite", "UPDATE bot_work SET closed_at = NULL WHERE dispatch_id = 'ctx_fxe1'")
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "ok")
+        self.assertNotIn("ctx_fxe1", self.week(m)["dispatches"])  # its window ends at 09:05
+        self.assertEqual(m["sources"]["orca_internal"]["added_without_end"], 1)
+        for period in ("7d", "30d"):
+            gaps = m["periods"][period]["gaps"]
+            self.assertEqual([g["code"] for g in gaps], ["internal_dispatch_without_end"], period)
+            self.assertEqual(gaps[0]["dispatches"], 1)
+            self.assertFalse(m["periods"][period]["complete"])
+        self.assertTrue(m["reading_complete"])
+        self.assertFalse(m["complete"])
+
+    def test_missing_closed_at_column_is_a_schema_change(self):
+        shutil.rmtree(self.orca)
+        os.makedirs(self.orca)
+        build_internal_dbs(self.orca, skip_column={("bot-work.sqlite", "bot_work", "closed_at")})
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "schema_changed")
+        self.assertEqual(m["sources"]["orca_internal"]["schema_changed"], ["bot-work.sqlite:bot_work.closed_at"])
+        self.assertEqual(m["sources"]["orca_internal"]["missing"], [])
+        self.assertEqual([g["code"] for g in m["periods"]["30d"]["gaps"]], ["older_dispatches_not_listed"])
+        self.assertFalse(m["complete"])
+
+    def test_unreadable_closed_at_values_are_a_schema_change(self):
+        self.sql("bot-work.sqlite", "UPDATE bot_work SET closed_at = 'later' WHERE closed_at IS NOT NULL")
+        m = self.build(self.cfg(internal=True))
+        self.assertEqual(m["internal_source"], "schema_changed")
+        self.assertIn("bot-work.sqlite:bot_work.closed_at", m["sources"]["orca_internal"]["schema_changed"])
 
 
 class InternalShapeTests(UsageCase):
@@ -806,8 +877,10 @@ class RobustnessTests(UsageCase):
                     self.calls.append(args)
                     rows = self.public["worker_list"]["workers"]
                     if "--cursor" in args:
-                        return {"workers": rows[1:], "nextCursor": None}
-                    return {"workers": rows[:1], "nextCursor": "page-2"}
+                        return {"workers": rows[1:], "page": {"limit": 1, "total": 3, "hasMore": False, "nextCursor": None}}
+                    # The real CLI's cursor is under page; a top-level one is not followed.
+                    return {"workers": rows[:1], "nextCursor": "wrong-place",
+                            "page": {"limit": 1, "total": 3, "hasMore": True, "nextCursor": "page-2"}}
                 return super().__call__(*args)
 
         orca = Paged(self.public)

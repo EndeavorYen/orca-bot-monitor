@@ -71,6 +71,8 @@ INTERNAL = {
     "item_links": ("bot-items.sqlite", ("item_uid", "kind", "ref")),
     "agent_session_records": ("agent-session-domain.db", ("session_id", "record_json")),
 }
+# Columns read when present; a missing one is a schema change, not a lost table.
+INTERNAL_OPTIONAL = {"bot_work": ("closed_at",)}
 
 _MEMORY = {}  # cache key -> cache dict; --serve keeps it between builds
 
@@ -521,7 +523,8 @@ def _worker_list(run):
                 res = row.get("resource") if isinstance(row.get("resource"), dict) else {}
                 if isinstance(res.get("worktreeId"), str):
                     out[row["dispatchId"]] = res["worktreeId"]
-        cursor = page.get("nextCursor")
+        paging = page.get("page") if isinstance(page.get("page"), dict) else {}
+        cursor = paging.get("nextCursor")
         if not isinstance(cursor, str) or not cursor:
             break
     return out
@@ -533,18 +536,28 @@ def _settled(info):
         and bool(info.get("worktree"))
 
 
-def lookup_workers(dispatches, cache, run, limit, horizon, now):
+def lookup_workers(dispatches, cache, run, limit, horizon, now, live_states=()):
     """Ask the public CLI about each dispatch: its worktree, and `worker-show`'s own window
     (``dispatchedAt``, ``completedAt``). Answers are cached by dispatch id; an unfinished or
-    incomplete answer is asked again after RECHECK_MS, never kept for good."""
+    incomplete answer is asked again after RECHECK_MS, never kept for good. A stopped or failed
+    link (neither live nor completed) will not get a better answer, so it is asked once."""
     known = cache.setdefault("workers", {})
     for ctx, info in list(known.items()):
         if not isinstance(info, dict):
             del known[ctx]  # damaged or from an older version
     relevant = sorted((c for c, d in dispatches.items() if (d["end"] or now) >= horizon),
                       key=lambda c: -dispatches[c]["start"])
+
+    def final(ctx):
+        info = known.get(ctx)
+        if _settled(info):
+            return True
+        state = dispatches[ctx].get("state")
+        asked = isinstance(info, dict) and info.get("asked") is not None
+        return asked and state is not None and state not in live_states and state != "completed"
+
     wanted = [c for c in relevant
-              if not _settled(known.get(c)) and now - ((known.get(c) or {}).get("asked") or 0) >= RECHECK_MS]
+              if not final(c) and now - ((known.get(c) or {}).get("asked") or 0) >= RECHECK_MS]
     stats = {"kind": "public", "dispatches": len(dispatches), "lookups": 0, "pending_lookups": 0}
     if wanted and run is not None:
         if any(not (known.get(c) or {}).get("worktree") for c in wanted):
@@ -630,10 +643,11 @@ def _select(con, table, cols):
 def read_internal(folder):
     """Rows from Orca's internal databases (read-only). Each table is optional.
 
-    Returns ({table: [row tuples]}, missing) where ``missing`` names every
-    database, table or column that could not be read. A locked or unreadable
-    database is given up on at once (one short wait), not once per table."""
-    tables, missing = {}, []
+    Returns ({table: [row tuples]}, missing, absent) where ``missing`` names every
+    database, table or column that could not be read and ``absent`` every optional
+    column (INTERNAL_OPTIONAL) that is not there; its value reads as None. A locked
+    or unreadable database is given up on at once (one short wait), not once per table."""
+    tables, missing, absent = {}, [], []
     by_db = {}
     for table, (db, cols) in INTERNAL.items():
         by_db.setdefault(db, []).append((table, cols))
@@ -657,7 +671,9 @@ def read_internal(folder):
                 if gone:
                     missing += [f"{db}:{table}.{c}" for c in gone]
                     continue
-                tables[table] = _select(con, table, cols)
+                extra = INTERNAL_OPTIONAL.get(table, ())
+                absent += [f"{db}:{table}.{c}" for c in extra if c not in have]
+                tables[table] = _select(con, table, tuple(cols) + tuple(c if c in have else "NULL" for c in extra))
         except sqlite3.Error:
             # Locked, corrupt or not a database: drop what this file gave and move on.
             for table, _cols in wanted:
@@ -665,7 +681,7 @@ def read_internal(folder):
             missing.append(db)
         finally:
             con.close()
-    return tables, sorted(set(missing))
+    return tables, sorted(set(missing)), sorted(set(absent))
 
 
 def _chain(raw):
@@ -682,13 +698,18 @@ def _chain(raw):
     return raw if isinstance(raw, list) else None
 
 
-def merge_internal(dispatches, tables, horizon):
+def merge_internal(dispatches, tables, horizon, absent=()):
     """Add what the internal tables know: Orca session -> agent sessions, worktrees, older dispatches.
 
-    Returns (dispatches added, every agent session id Orca knows an owner for, schema problems).
-    A table whose rows no longer have the expected JSON or time shape is a schema problem: its
-    data is not used and the public path stands alone."""
-    problems = []
+    Returns (dispatches added, every agent session id Orca knows an owner for, schema problems,
+    start times of added dispatches without a reliable end). A table whose rows no longer have the
+    expected JSON or time shape, or an optional column that is gone (``absent``), is a schema
+    problem: its data is not used and the public path stands alone.
+
+    A dispatch only the internal tables know has no worker-show answer, so its window ends at the
+    later of ``dispatch_contexts.completed_at`` and ``bot_work.closed_at`` (plan B for this path):
+    workers often go on after completed_at. Without closed_at its end is not reliable."""
+    problems = list(absent)
     agent_sessions = {}
     records = tables.get("agent_session_records", [])
     for session_id, raw in records:
@@ -707,20 +728,30 @@ def merge_internal(dispatches, tables, horizon):
     if contexts and not any(any_ms(start) is not None for _c, start, _e, _o in contexts):
         problems.append("orchestration.db:dispatch_contexts.dispatched_at")
         contexts = []
-    bot_of = {ctx: bot for bot, ctx in tables.get("bot_work", [])}
+    work = tables.get("bot_work", [])
+    bot_of = {ctx: bot for bot, ctx, _closed in work}
+    closed_of = {ctx: any_ms(closed) for _bot, ctx, closed in work if closed is not None}
+    if closed_of and not any(v is not None for v in closed_of.values()):
+        problems.append("bot-work.sqlite:bot_work.closed_at")
+        closed_of = {}
     item_of = {ref: uid for uid, kind, ref in tables.get("item_links", []) if kind == "dispatch"}
     worktree_of = {ctx: worktree_path(wt) for ctx, wt in tables.get("worker_dispatches", [])}
     if tables.get("worker_dispatches") and not any(worktree_of.values()):
         problems.append("orchestration.db:worker_dispatches.worktree_id")
         worktree_of = {}
-    added = 0
+    added, unreliable = 0, []
     for ctx, start, end, orca_session in contexts:
         start, end = any_ms(start), any_ms(end)
         d = dispatches.get(ctx)
         if d is None:
             bot = bot_of.get(ctx)
+            closed = closed_of.get(ctx)
+            ends = [e for e in (end, closed) if e is not None]
+            end = max(ends) if ends else None
             if start is None or bot is None or (end is not None and end < horizon):
                 continue
+            if closed is None:
+                unreliable.append(start)
             d = dispatches[ctx] = {"bot": bot, "item": item_of.get(ctx), "start": start, "end": end,
                                    # No live state is known: without an end it is closed, not open forever.
                                    "link_start": start, "link_end": end, "state": "internal", "public": False,
@@ -732,7 +763,7 @@ def merge_internal(dispatches, tables, horizon):
         if d is not None and path and not d["worktree"]:
             d["worktree"] = path
     owned = set().union(*agent_sessions.values()) if agent_sessions else set()
-    return added, owned, problems
+    return added, owned, problems, unreliable
 
 
 # ---------------------------------------------------------------- attribution and cost
@@ -984,8 +1015,11 @@ def _enabled(cfg):
 
 
 GAP_OLD_DISPATCHES = "older_dispatches_not_listed"
+GAP_NO_END = "internal_dispatch_without_end"
 GAP_NOTES = {GAP_OLD_DISPATCHES: "the public Orca CLI lists closed tasks only for the last {days} days, "
-                                 "so older dispatches (and their tokens) cannot be tied to a bot"}
+                                 "so older dispatches (and their tokens) cannot be tied to a bot",
+             GAP_NO_END: "some dispatches known only to Orca's internal tables have no closing time, "
+                         "so work after their completion cannot be tied to them"}
 
 
 def build(snap, cfg, now=None, run=None):
@@ -1007,20 +1041,24 @@ def build(snap, cfg, now=None, run=None):
         from .source import _runner
         run = _runner(orca_command(cfg))
     known_before = json.dumps(cache.get("workers"), sort_keys=True)
-    cli = lookup_workers(dispatches, cache, run, int(_number(ucfg.get("cli_lookups_per_build"), 24)), horizon, now)
+    live_states = set(cfg.get("live_dispatch_states") or ())
+    cli = lookup_workers(dispatches, cache, run, int(_number(ucfg.get("cli_lookups_per_build"), 24)), horizon, now,
+                         live_states)
     if json.dumps(cache.get("workers"), sort_keys=True) != known_before:
         cache["changed"] = True
     cli["no_window"] = no_window
 
-    internal = {"kind": "experimental", "status": "off", "missing": [], "schema_changed": [], "dispatches_added": 0}
-    owned = frozenset()
+    internal = {"kind": "experimental", "status": "off", "missing": [], "schema_changed": [], "dispatches_added": 0,
+                "added_without_end": 0}
+    owned, unreliable = frozenset(), []
     if ucfg.get("orca_internal") is True:
-        tables, missing = read_internal(orca_data_dir(ucfg.get("orca_data_dir")))
-        added, owned, problems = merge_internal(dispatches, tables, horizon)
-        internal.update(missing=missing, schema_changed=problems, dispatches_added=added)
+        tables, missing, absent = read_internal(orca_data_dir(ucfg.get("orca_data_dir")))
+        added, owned, problems, unreliable = merge_internal(dispatches, tables, horizon, absent)
+        internal.update(missing=missing, schema_changed=problems, dispatches_added=added,
+                        added_without_end=len(unreliable))
         internal["status"] = ("unavailable" if not tables else "schema_changed" if problems
                               else "partial" if missing else "ok")
-    cli["closed_without_end"] = close_windows(dispatches, set(cfg.get("live_dispatch_states") or ()))
+    cli["closed_without_end"] = close_windows(dispatches, live_states)
     if cache.pop("changed", False) or (cache_file and not os.path.exists(cache_file)):
         _save_cache(cache_file, cache)
 
@@ -1033,10 +1071,14 @@ def build(snap, cfg, now=None, run=None):
         and "bot_work" in tables if ucfg.get("orca_internal") is True else False
 
     def gaps(days):
+        out = []
         if days > CLOSED_ITEM_DAYS and not internal_dispatches:
-            return [{"code": GAP_OLD_DISPATCHES, "note": GAP_NOTES[GAP_OLD_DISPATCHES].format(days=CLOSED_ITEM_DAYS),
-                     "listed_since": now - CLOSED_ITEM_DAYS * DAY_MS}]
-        return []
+            out.append({"code": GAP_OLD_DISPATCHES, "note": GAP_NOTES[GAP_OLD_DISPATCHES].format(days=CLOSED_ITEM_DAYS),
+                        "listed_since": now - CLOSED_ITEM_DAYS * DAY_MS})
+        no_end = sum(1 for start in unreliable if start >= now - days * DAY_MS)
+        if internal_dispatches and no_end:
+            out.append({"code": GAP_NO_END, "note": GAP_NOTES[GAP_NO_END], "dispatches": no_end})
+        return out
 
     out = {
         "status": "ok",
