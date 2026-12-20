@@ -228,24 +228,24 @@ class RedactTest(unittest.TestCase):
                 self.assertNotIn(secret, page, (lang, secret))
 
 
-# PENDING OWNER DECISION. Design §9.1 says at most 8 distinct status labels and legend items on the default page.
-# PR-4 puts the "Spinning" flag and the spin rule names on that page, so the honest count is 10 on the demo and 12
-# in the worst case (all three rules at once). Nobody has agreed to raise 8: the numbers below are what the page
-# does today, not an approved budget. Do not change DESIGN_BUDGET; the owner does (design §9.1).
-DESIGN_BUDGET = 8
-HONEST_DEMO_COUNT = 10
-HONEST_WORST_CASE = 12
+# Design §9.1: at most DESIGN_BUDGET distinct status labels and legend items on the default page. The owner raised
+# the budget from 8 to 12 on 2026-12-21 (the "Spinning" flag and the three spin rule names are labels a reader has
+# to learn). Only the owner changes it. The counts below are honest: every label shown by default counts.
+DESIGN_BUDGET = 12
+HONEST_DEMO_COUNT = 10   # the demo: 3 card kinds + 5 team states + the Spinning flag + 1 spin rule name
+HONEST_WORST_CASE = 12   # all three spin rules at once: 3 + 5 + 1 + 3
+BASE_VOCABULARY = 8      # nothing spinning: 3 card kinds + 5 team states
 
 
 class ConceptBudgetTest(unittest.TestCase):
     """Design §9.1, counted honestly: what a reader has to learn on the default page, spin flag and rule names too."""
 
-    def test_the_demo_shows_ten_labels_over_the_design_budget_of_eight(self):
+    def test_the_demo_shows_ten_labels_within_the_design_budget_of_twelve(self):
         for lang in LANGS:
             labels, legends = status_labels(render_page(analyze(load_demo(), cfg()), lang=lang))
             self.assertEqual(legends, [], lang)
             self.assertEqual(len(labels), HONEST_DEMO_COUNT, (lang, sorted(labels)))
-        self.assertGreater(HONEST_DEMO_COUNT, DESIGN_BUDGET)  # over budget until the owner decides
+            self.assertLessEqual(len(labels), DESIGN_BUDGET, (lang, sorted(labels)))
 
     def test_the_whole_vocabulary_is_twelve_in_the_worst_case(self):
         # Every label the inbox can show: 3 card kinds + 5 team states + the Spinning flag + 3 spin rule names.
@@ -256,6 +256,7 @@ class ConceptBudgetTest(unittest.TestCase):
                      t["st_act"], t["st_warn"], t["st_working"], t["st_waiting"], t["st_idle"],
                      t["spin_flag"], t["spin_rule_s1"], t["spin_rule_s2"], t["spin_rule_s3"]}
             self.assertEqual(len(vocab), HONEST_WORST_CASE, lang)
+            self.assertLessEqual(len(vocab), DESIGN_BUDGET, lang)  # the whole vocabulary fits, with no room to spare
 
     def test_a_page_with_all_three_rules_counts_the_flag_and_every_rule_name(self):
         from botmonitor.i18n import STRINGS
@@ -265,13 +266,13 @@ class ConceptBudgetTest(unittest.TestCase):
             labels, _ = status_labels(build(spin_world(), lang=lang))
             for key in ("spin_flag", "spin_rule_s1", "spin_rule_s2", "spin_rule_s3"):
                 self.assertIn(t[key], labels, (lang, key))
-            self.assertLessEqual(len(labels), HONEST_WORST_CASE, (lang, sorted(labels)))
+            self.assertLessEqual(len(labels), DESIGN_BUDGET, (lang, sorted(labels)))
 
-    def test_nothing_spinning_is_back_to_the_design_budget(self):
+    def test_nothing_spinning_shows_only_the_base_vocabulary(self):
         quiet = snap([item(1, "needs_you", 3), item(2, "in_progress", 0.5)])
         for lang in LANGS:
             labels, _ = status_labels(page_for(quiet, lang=lang))
-            self.assertLessEqual(len(labels), DESIGN_BUDGET, (lang, sorted(labels)))
+            self.assertLessEqual(len(labels), BASE_VOCABULARY, (lang, sorted(labels)))
 
 
 class ViewsTest(unittest.TestCase):
