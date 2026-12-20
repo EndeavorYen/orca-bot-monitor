@@ -56,7 +56,7 @@ class DemoOutputTests(unittest.TestCase):
         sentinel = {"bots": ["SentinelBotName"], "title": "SentinelTitle"}
         with tempfile.TemporaryDirectory() as tmp:
             local = os.path.join(tmp, "config.local.json")
-            with open(local, "w") as fh:
+            with open(local, "w", encoding="utf-8") as fh:
                 json.dump(sentinel, fh)
             out = os.path.join(tmp, "page.html")
             boom = mock.Mock(side_effect=AssertionError("demo mode must not call Orca"))
@@ -74,7 +74,7 @@ class DemoOutputTests(unittest.TestCase):
                 if i["status"] in ("planned", "in_progress", "needs_you"):
                     i["status"] = "done"
         path = os.path.join(tempfile.mkdtemp(), "fixture.json")
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             json.dump(snap, fh)
         return path
 
