@@ -24,7 +24,7 @@ import sys
 import time
 
 from . import rules
-from .config import orca_command
+from .config import bot_entries, orca_command
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -93,7 +93,8 @@ def collect(cfg, now=None, log=None):
 
     listed = run("bot", "list").get("bots") or []
     by_name = {b.get("name"): b for b in listed}
-    wanted = cfg.get("bots") or [b.get("name") for b in listed]
+    configured = bot_entries(cfg)
+    wanted = [name for name, _role in configured] if configured else [b.get("name") for b in listed]
     excluded = set(cfg.get("exclude_bots") or [])
     bots = []
     for name in wanted:

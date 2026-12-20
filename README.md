@@ -82,6 +82,18 @@ The model also carries `usage`: tokens and an estimated cost per dispatch, task,
 - **Orca's internal databases** (experimental, opt-in with `"orca_internal": true`): read-only, they add the dispatch's agent session ids (so a session that moved to another folder still counts, `/clear` is followed, and a session that belongs to another Orca session is no longer counted just for sharing the folder), worktrees, and dispatches the task list no longer shows. Such a dispatch has no `worker-show` answer, so its window ends at the later of `dispatch_contexts.completed_at` and `bot_work.closed_at` (workers often go on after `completed_at`); one without `closed_at` has no reliable end, and every period it starts in gets the gap `internal_dispatch_without_end` and is not `complete`. Numbers found only this way are marked experimental and their share of coverage is shown separately. A missing, locked or unreadable database, table or column only lowers coverage (`internal_source` is `ok`, `partial` or `unavailable`, with the missing parts listed); each database is opened once, read-only, and given up after 0.2 s if locked. If a table is there but its contents changed shape (for example the JSON that holds the session ids, a time that no longer parses, or `bot_work.closed_at` gone), `internal_source` is `schema_changed` with the places listed, and the numbers fall back to the public path.
 - **Speed**: each log is cached by size, modification time and a hash of its first 4 KB in `out/.usage-cache.json` (on Linux and macOS readable by your user only; on Windows it gets the access rights of the `out/` folder); a log that grew is read from where the last read stopped, a log that was rewritten is read again, and logs last written before the period are not opened. A damaged cache entry is read again instead of trusted. Known limit: a log rewritten with the same first 4 KB and a larger size is taken as appended to (agent logs are only ever appended to). A cold read stops after `read_budget_seconds` and finishes on the next builds, so `--serve` stays within its read interval. `reading_complete` says whether every log was read and every CLI lookup answered (logs that could not be opened are counted as `unreadable` and make it `false`); `complete` also needs every period to be without gaps. Folder names are compared without case only on Windows.
 
+### Spend metrics and labels (data only, not shown yet)
+
+`botmonitor/spend.py` builds the `spend` model from the usage numbers above, the tasks and their history, and the config. No page shows it yet, and demo mode carries `{"status": "demo"}`. The design is [`docs/design/manager-view.md`](docs/design/manager-view.md) §3 and §6 M-2. It uses no LLM, no keyword or text matching and never reads message text; there are no scores and no rankings. Activity (tokens, dispatches, commits) is reported as level L0 and never counts as output.
+
+- **Periods**: 7 days and 30 days (`usage.periods_days`). "Cost, no delivery", overlap and "no work" always look 30 days back.
+- **Delivery levels**: L1 done with nothing to check, L2 done with a PR / URL / file link, L3 L2 whose PR Orca last saw as `merged` (no `gh` call, and `pr_state_source` says so). A bot declared `{"name": "Lyra", "role": "research"}` (or `review`) in the config `bots` is not expected to leave a PR, so its L1 counts as delivered. The model never judges whether a task's done-means was met: it lists the original text beside the deliverables.
+- **Buckets**: every attributed message falls into exactly one of `delivered`, `spinning`, `canceled_by_bot`, `direction_changed` (the owner cancelled), `canceled_unknown`, `waiting_on_you`, `done_without_evidence`, `in_progress_with_progress`, `in_progress_no_progress`, `item_unknown`, tried in that order; they add up to the attributed cost. Unattributed spend is listed separately and blamed on no bot. Without a price table every cost is `null` (tokens only); a model with no price is unpriced, not 0.
+- **Spinning** needs the idle-spinning windows; until a source is wired in the model says `spin_source: unavailable` and that bucket is `not_evaluated`, never "no spinning".
+- **Labels** (each raised only when all its evidence holds; each exclusion that applies is recorded in `checked_not_flagged` with a reason code): `busy_no_progress` (an open task whose spend is at least `busy_cost_multiple` times the bot's median spend per task, or at least `busy_cost_amount`; at least `busy_dispatches` workers since the owner last touched it; no status event; no new PR / URL / file link; no new commit on its worktrees), `done_without_evidence`, `cost_no_delivery` (30 days), `overlap` (same PR, or the same folder at the same time, 30 days) and `no_work` (30 days; idle costs nothing and is not waste). If an exclusion cannot be checked because its data is missing (no events for a closed task, no git, no handoff list, unknown bot age, closed-task list shorter than 30 days), the label is not raised and the entry says why.
+- **Coverage** under `coverage_min_pct` (80) sets `low_coverage` on the period.
+- **Thresholds** are in `thresholds` (`busy_cost_multiple`, `busy_cost_amount`, `busy_dispatches`, `coverage_min_pct`); bad values fall back to the default.
+
 Plain words throughout: a running agent session is a *helper* (分身), an Orca item is a *task* (工作). Notes shown on the page have links, ids and hashes removed.
 
 ## Install
@@ -118,14 +130,14 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `bots` | `null` | bot names to show; `null` asks `orca bot list` |
+| `bots` | `null` | bots to show: names, or `{"name": "Lyra", "role": "research"}` to declare a role; `null` asks `orca bot list` |
 | `exclude_bots` | `[]` | bot names to hide |
 | `title` | `null` | page title |
 | `language` | `null` | `"en"` or `"zh-TW"`; `null` writes English first for static files and follows the browser in live mode |
 | `timezone` | `null` | IANA zone for times; `null` uses the machine's zone |
 | `orca_command` | `null` | path to the Orca CLI |
 | `refresh_seconds` | `300` | auto-reload interval |
-| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours`, `decided_idle_hours` (48), `mutual_wait_hours` (24), `spin_runs` (3), `spin_failures` (3), `spin_attempts` (4), `spin_window_hours` (24) |
+| `thresholds` | see above | `spinning_hours`, `stalled_worker_hours`, `stale_planned_hours`, `long_wait_hours`, `failed_run_window_hours`, `decided_idle_hours` (48), `mutual_wait_hours` (24), `spin_runs` (3), `spin_failures` (3), `spin_attempts` (4), `spin_window_hours` (24), `busy_cost_multiple` (2), `busy_cost_amount` (`null`), `busy_dispatches` (3), `coverage_min_pct` (80) |
 | `bot_aliases` | `{}` | other names a bot goes by in notes, e.g. `{"Juno": ["JN"]}` |
 | `humans` | `[]` | people's names; a wait note naming one counts as waiting on a person |
 | `event_cache` | `"out/.event-cache.json"` | cache for task events; `null` turns it off |
