@@ -39,7 +39,8 @@ class OrcaError(RuntimeError):
 
 def _runner(cmd):
     def run(*args):
-        proc = subprocess.run([cmd, *args, "--json"], capture_output=True, text=True, timeout=180)
+        proc = subprocess.run([cmd, *args, "--json"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=180)
         try:
             data = json.loads(proc.stdout)
         except ValueError:

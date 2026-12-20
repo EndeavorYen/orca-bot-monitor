@@ -69,7 +69,8 @@ def scan_text(text, denylist=()):
 
 
 def _git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=True).stdout
 
 
 def tracked_files(staged=False):

@@ -73,6 +73,8 @@ python3 monitor.py                              # real data -> out/index.html
 
 You need Python 3.9 or newer and the Orca CLI. The CLI command is taken from `$ORCA_CLI_COMMAND` and falls back to `orca`.
 
+**Windows:** run `python` (or `py`) wherever this README says `python3`, for example `python monitor.py --demo --out out/demo.html`. Orca's output is always read as UTF-8, so you do not need `PYTHONUTF8=1` or `chcp 65001`, even when the system code page is cp950 or another non-UTF-8 one.
+
 ```
 python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
                    [--redact] [--demo] [--lang en|zh-TW] [--dump-snapshot FILE]
@@ -147,6 +149,7 @@ python3 scripts/privacy_check.py --commits
 - **報表順序**：頁首摘要 → 要你處理 → 真的卡住（含互等清單 A → B）→ 卡在誰身上（分段橫條＋可展開清單、等待時長三格與最久 5 件）→ 趨勢（14 天新增／完成、目前未完成、本週 vs 上週）→ 各 bot 總覽 → 僅供參考 → 說明。
 - **辦公室**：每桌一句「正在做：某工作」；只有 Waiting 的 bot 是「等回覆」姿勢；頭上綠黃紅燈；只有要你處理才舉手加紅框；沒工作的 bot 只在休息區；點桌子看今天完成什麼。
 - **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
+- **Windows**：把本文的 `python3` 換成 `python`（或 `py`）。Orca 的輸出一律以 UTF-8 讀取，系統碼頁是 cp950 也能正常執行，不需要設 `PYTHONUTF8=1` 或 `chcp 65001`。
 - **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 顯示中文介面；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
 - **排程**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，不會叫醒 agent，也不花 token。
 - **隱私**：真實資料只會留在本機，`config.local.json`、`out/`、`.privacy-denylist` 都不進 git。分享截圖前請用 `--redact` 遮蔽標題與備註。push 前請先跑 `python3 scripts/privacy_check.py --commits`。
