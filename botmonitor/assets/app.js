@@ -9,36 +9,18 @@
   }
   function each(sel, fn, scope) { Array.prototype.forEach.call((scope || document).querySelectorAll(sel), fn); }
 
-  // Tabs: URL hash wins, then the last tab used, then the first tab.
-  var tabs = Array.prototype.slice.call(document.querySelectorAll("[data-tab]"));
-  function show(name, remember) {
-    if (!tabs.length) return;
-    var found = tabs.some(function (t) { return t.dataset.tab === name; });
-    if (!found) name = tabs[0].dataset.tab;
-    tabs.forEach(function (t) {
-      var on = t.dataset.tab === name;
-      t.setAttribute("aria-selected", on ? "true" : "false");
-      t.tabIndex = on ? 0 : -1;
-      document.getElementById("panel-" + t.dataset.tab).classList.toggle("active", on);
-    });
-    if (remember) store("obm.tab", name);
+  // Views. The inbox is the page; History (#history, the footer link) and
+  // Office (?view=office, an easter egg) replace it until "back" is used.
+  // The hash may carry more after "&" (#history&7d); only its first part names the view.
+  function hashParts() { return (location.hash || "").replace(/^#/, "").split("&"); }
+  function view() {
+    var name = hashParts()[0] === "history" ? "history"
+      : /[?&]view=office(?:&|#|$)/.test(location.search) ? "office" : "inbox";
+    root.setAttribute("data-view", name);
     hideTip();
   }
-  tabs.forEach(function (t, i) {
-    t.addEventListener("click", function () {
-      show(t.dataset.tab, true);
-      if (history.replaceState) history.replaceState(null, "", "#" + t.dataset.tab);
-    });
-    t.addEventListener("keydown", function (ev) {
-      var d = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
-      if (!d) return;
-      var next = tabs[(i + d + tabs.length) % tabs.length];
-      next.click();
-      next.focus();
-    });
-  });
-  var hash = (location.hash || "").replace("#", "").split("&");
-  show(hash[0] || store("obm.tab") || "report", !!hash[0]);
+  var hash = hashParts();
+  window.addEventListener("hashchange", function () { view(); window.scrollTo(0, 0); });
 
   // Timeline range: 24h or 7d, remembered too.
   var panel = document.getElementById("panel-timeline");
@@ -68,15 +50,6 @@
         });
       }
     }
-    // Headline links jump to the report section.
-    each("[data-goto]", function (a) {
-      a.addEventListener("click", function (ev) {
-        ev.preventDefault();
-        show(a.dataset.goto, true);
-        var target = document.querySelector(a.getAttribute("href"));
-        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    });
   }
   if (panel) {
     panel.addEventListener("click", function (ev) {
@@ -101,6 +74,7 @@
     tip.style.top = y + "px";
   }
   function hideTip() { if (tip) { tip.hidden = true; pinned = null; } }
+  view();
   wire();
   function mark(target) { return target && target.closest ? target.closest(".tl .bar, .tl .run, .tl .ev, [data-tip]") : null; }
   document.addEventListener("pointerover", function (ev) {
@@ -118,8 +92,60 @@
     if (mark(ev.target) && !pinned) tip.hidden = true;
   });
 
+  // Verb buttons without a link copy the Orca command and say so on the card.
+  function copyText(value) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(value);
+    return new Promise(function (ok, fail) {
+      var area = document.createElement("textarea");
+      area.value = value;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (err) { done = false; }
+      document.body.removeChild(area);
+      if (done) ok(); else fail(new Error("copy"));
+    });
+  }
+  function copied(btn, good) {
+    var card = btn.closest(".act-card");
+    var note = card && card.querySelector(".copied");
+    if (!note) return;
+    note.textContent = btn.getAttribute(good ? "data-copied" : "data-copy-failed");
+    note.classList.toggle("bad", !good);
+    note.hidden = false;
+    clearTimeout(note._t);
+    if (good) note._t = setTimeout(function () { note.hidden = true; }, 6000);
+  }
+  function hideNotes(except) {
+    each(".act-card .copied:not([hidden])", function (n) { if (n !== except) { clearTimeout(n._t); n.hidden = true; } });
+  }
+
+  // Static files: how long ago the page was made, from the time written into it.
+  var made = document.querySelector("p.made[data-at]");
+  function madeAgo() {
+    if (!made) return;
+    var h = Math.max(0, (Date.now() - +made.getAttribute("data-at")) / 3600000);
+    var ago = h < 1 ? fill(made.dataset.agoMin, Math.round(h * 60))
+      : h < 48 ? fill(made.dataset.agoH, h.toFixed(1)) : fill(made.dataset.agoD, (h / 24).toFixed(1));
+    made.textContent = made.dataset.madeAgo.replace("{ago}", ago);
+    made.hidden = false;
+  }
+  function fill(s, n) { return String(s).replace("{n}", n); }
+  madeAgo();
+  if (made) setInterval(madeAgo, 30000);
+
   // Office desks: tap toggles the card (hover and focus work through CSS).
   document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest("button[data-copy]") : null;
+    var keep = btn ? btn.closest(".act-card").querySelector(".copied") : null;
+    hideNotes(keep);
+    if (btn) {
+      copyText(btn.getAttribute("data-copy")).then(function () { copied(btn, true); }, function () { copied(btn, false); });
+      return;
+    }
     var m = mark(ev.target);
     if (m) {
       if (pinned === m) { hideTip(); } else { place(m); pinned = m; }
@@ -135,6 +161,7 @@
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") {
       hideTip();
+      hideNotes(null);
       each(".desk.open", function (d) { d.classList.remove("open"); });
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     }
@@ -152,7 +179,7 @@
   var offline = false;
   var pollMs = Math.max(2, +live.dataset.poll || 10) * 1000;
   var timer = null, busy = false;
-  var PARTS = ["header.top", "#panel-report", "#panel-office", "#panel-timeline"];
+  var PARTS = ["header.top", "#inbox", "#panel-office", "#panel-timeline"];
 
   function clean(m) { return String(m).replace(/[\s.。]+$/, ""); }
   function fmt(s, vars) { return s.replace(/\{(\w+)\}/g, function (m, k) { return k in vars ? vars[k] : m; }); }
@@ -179,10 +206,23 @@
     if (offline) { bad = true; msg += " · " + live.dataset.liveOffline; }
     text.textContent = msg;
     live.classList.toggle("live-bad", bad);
+    // Data that may be old (Orca read failed, or the server stopped): dim what it says.
+    root.classList.toggle("stale", bad && !!state.fetched_at);
     live.dataset.fetchedAt = state.fetched_at || "";
   }
 
-  // Keep open <details> and desk cards open across a swap (matched by position).
+  // Across a swap keep: open folds (by id; other <details> and desk cards by
+  // position), the "Copied" note of each card, and the keyboard focus.
+  function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"); }
+  function keyOf(el) {
+    if (!el || el === document.body) return null;
+    if (el.id) return "#" + esc(el.id);
+    if (el.matches("button[data-copy]")) return 'button[data-copy="' + esc(el.getAttribute("data-copy")) + '"]';
+    if (el.matches("a.go[href]")) return 'a.go[href="' + esc(el.getAttribute("href")) + '"]';
+    var det = el.matches("summary") && el.parentElement;
+    if (det && det.id) return "#" + esc(det.id) + " > summary";
+    return null;
+  }
   function openIndexes(el, sel, isOpen) {
     var out = [];
     each(sel, function (n, i) { if (isOpen(n)) out.push(i); }, el);
@@ -193,15 +233,35 @@
     var missing = PARTS.some(function (sel) { return !document.querySelector(sel) || !doc.querySelector(sel); });
     if (missing) { location.reload(); return; }
     hideTip();
+    var focusKey = keyOf(document.activeElement);
     PARTS.forEach(function (sel) {
       var cur = document.querySelector(sel);
-      var det = openIndexes(cur, "details", function (n) { return n.open; });
+      var openIds = [], openOther = [], notes = [];
+      each("details", function (n, i) { if (n.open) { if (n.id) openIds.push(n.id); else openOther.push(i); } }, cur);
+      each(".act-card .copied:not([hidden])", function (n) {
+        var b = n.parentNode.querySelector("button[data-copy]");
+        if (b) notes.push({ cmd: b.getAttribute("data-copy"), text: n.textContent, bad: n.classList.contains("bad") });
+      }, cur);
       var desks = openIndexes(cur, ".desk", function (n) { return n.classList.contains("open"); });
       cur.innerHTML = doc.querySelector(sel).innerHTML;
+      openIds.forEach(function (id) { var d = document.getElementById(id); if (d && cur.contains(d)) d.open = true; });
       var ds = cur.querySelectorAll("details"), dk = cur.querySelectorAll(".desk");
-      det.forEach(function (i) { if (ds[i]) ds[i].open = true; });
+      openOther.forEach(function (i) { if (ds[i] && !ds[i].id) ds[i].open = true; });
       desks.forEach(function (i) { if (dk[i]) dk[i].classList.add("open"); });
+      notes.forEach(function (n) {
+        var b = cur.querySelector('button[data-copy="' + esc(n.cmd) + '"]');
+        var note = b && b.closest(".act-card").querySelector(".copied");
+        if (!note) return;
+        note.textContent = n.text;
+        note.classList.toggle("bad", n.bad);
+        note.hidden = false;
+        if (!n.bad) note._t = setTimeout(function () { note.hidden = true; }, 3000);
+      });
     });
+    if (focusKey) {
+      var again = document.querySelector(focusKey);
+      if (again && again.focus) again.focus({ preventScroll: true });
+    }
     if (doc.title) document.title = doc.title;
     wire();
   }

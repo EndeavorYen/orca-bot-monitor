@@ -2,35 +2,24 @@
 
 A local progress page for a team of Orca bots. It reads items and automation runs through the Orca CLI, then writes **one self-contained HTML file**. The page works offline, loads nothing from a CDN, and needs only the Python 3 standard library. It never writes to Orca.
 
-The page has three views. A tab bar at the top switches between them, and the page remembers the last view you used.
+The page answers one question first: **does anything need me, and what do I do about it?**
 
-| Report | Office | Timeline |
-| --- | --- | --- |
-| ![Report view](docs/screenshot-report.png) | ![Office view](docs/screenshot-office.png) | ![Timeline view](docs/screenshot-timeline.png) |
+| Desktop | Phone |
+| --- | --- |
+| ![Inbox, desktop](docs/design/img/pr2/after-en-desktop.png) | ![Inbox, phone](docs/design/img/pr2/after-en-mobile.png) |
 
 *Screenshots use the made-up demo data in `demo/` (`python3 monitor.py --demo`).*
 
-Every page starts with a **three-line headline** that answers "what do I need to do today":
+From top to bottom:
 
-1. **For you: N**, with the list right there (questions waiting for your answer, decisions you made that the bot has not acted on, and bots waiting on another bot that never picked the work up).
-2. **Really stuck: N** (bots that look stuck, but nothing is waiting on you).
-3. **N bots working, N waiting, N with no work.**
+1. **The answer**: one large sentence, "3 things need you" or "Nothing needs you", with one line under it (how long the oldest has waited, how many things to keep an eye on, how many were done today). A static file also says how long ago it was made; in live mode the page dims when its data may be stale.
+2. **One card per thing that needs you**, oldest wait first; the first card has a frame. Each card says what kind of thing it is (*Question for you*, *You decided, bot has not moved*, *Waiting on each other*), the task, the bot, one line of reason, and **one button**: *Answer*, *Nudge* or *Unblock*. When the task has a PR or web link, the button opens it. Otherwise the button says what it really does ("Answer: copy command"): it copies `orca bot item show <n>`, and the card tells you to paste it into a terminal. With `--redact` the button is only a label (no link, no command).
+3. **Keep an eye on (N)**, folded: bots that look stuck but nothing waits on you, one line of reason each.
+4. **Done today (N)**, folded.
+5. **Team**, folded: each bot with one status (*Needs you*, *Keep an eye on*, *Working*, *Waiting*, *No work*), what it is on now, and open / done-today counts.
+6. A footer with a **History** link: the old timeline (the last 24 hours or 7 days, one lane per bot, with helper runs, scheduled checks and task events). It stays as it was for now.
 
-- **Report**, in this order: the headline, *For you*, *Really stuck* (with a plain `A → B` list of bots waiting on each other), *Who is it waiting on* (one stacked bar plus expandable lists, and how long things have waited: under 1 day, 1–3 days, over 3 days, with the 5 longest), *Trend* (new and done tasks per day for 14 days, open tasks now, done this week vs last week per bot and for the team), *Each bot* (the state column says things like "waiting review 12", not just "OK"), *FYI only*, and the full explanation. Every colored label explains itself on hover, focus or tap.
-- **Office**: a pixel-art office with one desk per bot, drawn with inline SVG and CSS only. Each desk says what the bot is on ("Working on: …"; with `--redact` a stand-in such as `task #3`). A light above the head is green, yellow or red. Only a bot with something **for you** raises its hand and gets a red frame. A bot with no open tasks sits in the lounge only, and its desk stays empty. Tap a desk to see what it finished today.
-
-  | Pose | State |
-  | --- | --- |
-  | typing, screen lit | a helper (agent session) is working |
-  | phone in hand, "…" bubble | only Waiting tasks: waiting for a reply |
-  | sitting at the desk | work planned, nothing running |
-  | asleep on the desk (Zzz) | marked in progress, nobody on it |
-  | sweating, spinner on screen | a helper may be stuck |
-  | hand up, red frame | something needs you |
-  | in the lounge | no open tasks |
-
-  Under `prefers-reduced-motion` the animations stop and the poses stay.
-- **Timeline**: the last 24 hours or 7 days, one lane per bot, with helper runs, scheduled checks and task events. Checks that had nothing to do are hidden by default (a checkbox shows them). The legend names each shape in words. A red line marks "now".
+The old pixel-art office is still there as an easter egg: add `?view=office` to the page address. It is not in the navigation.
 
 Light and dark themes follow `prefers-color-scheme`, and the page also works at phone width. Every status color comes with an icon or a text label, so color is never the only cue.
 
@@ -52,13 +41,17 @@ Light and dark themes follow `prefers-color-scheme`, and the page also works at 
 
 ### How the rules decide
 
+This section replaces the long explanation that used to sit at the bottom of the page; each card and row now gives its own reason in one line.
+
 Each rule uses a structured field first and falls back to text matching (Chinese and English) only when no field answers the question.
 
 - **You decided**: (1) an event on the task whose actor is the owner (an answer, or the status change with cause `answer` that ends Needs you); (2) a pointer in the task text to an owner event on another task (`item 12 e345`), checked by reading that task; (3) text fallback: the description names the owner plus a decision word (decided, approved, 拍板, 同意…), and the creation time is used. Progress means any bot event after that; owner input and Orca reminders do not count. Events come from `orca bot item show <n> --json`, only for open Planned and In progress tasks, cached in `out/.event-cache.json` by last event id.
 - **Paused by you**: `snoozedUntil` in the future, or the owner moved the task back to Planned (not by answering a question); else the latest note with text names the owner plus a pause word (pause, postpone, defer, on hold, 暫停, 延後, 擱置, 先不…).
 - **Watched on purpose**: an enabled `automation` link on the task; else the wait note says monitoring, alert, every N minutes, daily, 監控, 告警, 每 30 分…
 - **Waiting on each other**: B counts as having picked it up when one of B's open tasks shares a task number with A in either direction (`item 12`, `task 12`, `工作 12`) or the same MR/issue code (`!12`, `#34`, with the repo name when given) in its title, wait note or description.
-- **Who it waits on**: Needs you → you. Waiting → a person named right after a wait word (`等 ALEX`, `waiting for @alex`) or listed in `humans` → people; else another bot named in the note → that bot; else review or approval words → people; else outside, schedule or paused. In progress with a helper → bot working; otherwise nobody on it.
+- **Scheduled checks**: "had work" means the run started and handed out work; "nothing to do" means its quick precheck found nothing and it skipped. Still starting or running is never an error.
+- **Done today** counts tasks closed as done since local midnight. "Last update" means any comment, status or link change on a task.
+- **Who it waits on** (used by the Office easter egg): Needs you → you. Waiting → a person named right after a wait word (`等 ALEX`, `waiting for @alex`) or listed in `humans` → people; else another bot named in the note → that bot; else review or approval words → people; else outside, schedule or paused. In progress with a helper → bot working; otherwise nobody on it.
 
 ### History, direction and idle spinning (data only, not shown yet)
 
@@ -99,7 +92,7 @@ python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
 ```
 
 - `--refresh N` makes the page reload itself every N seconds. `0` turns this off. The default comes from the config (300).
-- `--redact` replaces task titles with `task #1`, `task #2` (`工作 #1` in Chinese) and so on, replaces schedule names with `schedule #1` and so on, and drops wait notes, owner questions, run errors and helper titles. Bot names, numbers and timings stay. Use it when you want to share a screenshot.
+- `--redact` replaces task titles with `task #1`, `task #2` (`工作 #1` in Chinese) and so on, replaces schedule names with `schedule #1` and so on, and drops wait notes, owner questions, run errors and helper titles. Card buttons become plain labels: no link and no copy command (the command would show the task number). Bot names, counts and timings stay. Use it when you want to share a screenshot.
 - `--demo` renders `demo/snapshot.json`. Demo mode never calls Orca and never reads `config.local.json`.
 - `--lang` sets the default language. Every run also writes the other language next to `--out` (`out/index.zh-TW.html` beside an English `out/index.html`, or `out/index.en.html` beside a Chinese one); the link at the top right of the page switches between them and is labelled in the other language ("中文" on the English page, "English" on the Chinese one).
 - Which language opens. **Static files:** each file shows its own language, so a single shared file always reads as it says; `?lang=` opens the other file, and after a reader clicks the switch the files follow that choice (kept in the browser). The browser language is never used for static files. **Live mode:** `?lang=`, then the reader's last click on the switch (a cookie), then `language` in the config, then the browser language (any Chinese opens zh-TW, anything else English).
@@ -133,7 +126,7 @@ python3 monitor.py --serve          # Windows: double-click monitor-serve.cmd
 
 This starts a small web server on `http://127.0.0.1:8765/` (this machine only) and opens the page in your browser. No Orca automation, scheduled task or background service is needed. Close the window (or press Ctrl+C) to stop it.
 
-- **Fresh while you look.** The open page asks the server for new data every 10 seconds and swaps the content in place, without a full reload; the tab, the 24 h / 7 d choice and open lists stay as they were. A line under the headline says how many seconds ago the data was read.
+- **Fresh while you look.** The open page asks the server for new data every 10 seconds and swaps the content in place, without a full reload; the view (inbox, History or Office), the 24 h / 7 d choice and open lists stay as they were. A line under the header says how many seconds ago the data was read.
 - **Nothing runs when nobody looks.** Orca is read only when a page asks. A hidden tab (minimized, or another tab in front) stops asking, and asks again the moment you come back. With no page open the server just sleeps.
 - **A cap on Orca reads.** One read is reused for `--ttl` seconds (default 30, minimum 5), however many tabs are open; requests that arrive during a read wait for that same read. So the data on screen is at most about `ttl` + 10 seconds plus one read old (about 45 seconds with the defaults), and Orca is read at most once every 30 seconds.
 - **Failures do not break the page.** If a read fails, the page keeps the last good data and shows the error and its time next to the age; a failed read also waits `ttl` before the next try. If the server itself stops, the page says so and keeps the last data. Before the first successful read you see a short "could not read Orca yet" page that retries by itself.
@@ -186,18 +179,16 @@ python3 scripts/privacy_check.py --commits
 
 這是 Orca bot 團隊的本機工作進度監控頁。它透過 Orca CLI 只讀各 bot 的工作與定時檢查紀錄，產生一個自給自足的 HTML 檔。頁面不載入外部資源，離線也能開，只需要 Python 3 標準函式庫。
 
-- **頁首三句話**：「要你處理：N 件」並直接列出；「真的卡住：N 件」；「N 個 bot 在做事、N 個在等、N 個沒工作」。
+- **一打開就回答「有沒有事要我做」**：最上面一句大字（「有 3 件事要你處理」或「沒有要你處理的事」）加一行補充；下面每件事一張卡片，等最久的在最上面、第一張加框；每張卡片一行原因和一個按鈕（回答／催一下／解除卡住）。工作有 PR 或網址連結時按鈕直接打開它；沒有的話按鈕寫「回答：複製指令」這類字樣，會複製 `orca bot item show <n>`，並在卡片上提示貼到終端機執行；`--redact` 時按鈕只是標籤。再往下是收合的「要留意（N）」「今天完成（N）」「團隊」，頁尾有「歷史」連結（舊的時間軸）。舊的辦公室畫面保留成彩蛋：網址加 `?view=office`。
 - **訊號分三級**：要處理（紅：等你回答、你拍板了但 bot 還沒動、互等而對方沒接）、注意（黃：分身疑似卡住、定時工作出錯、標進行中但沒人在做、排了但還沒開始、等待超過 3 天）、僅供參考（灰：定時工作執行中、長期監看、你暫停的）。灰色不上紅黃。
-- **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉與頁面最下方的說明；每個標籤滑過或點一下也會顯示提示。
+- **判斷方式**：先看結構化欄位（事件的發起者是不是擁有者、狀態變更的原因、連結的定時檢查是否啟用、暫緩時間），沒有才用中英文字比對。完整規則見上方英文〈How the rules decide〉（原本頁面最下方的長說明已移到那裡）；每張卡片自帶一行原因。
 - **紀錄、方向與空轉（目前只在資料裡，畫面還沒顯示）**：每個 bot 的 14 天紀錄（完成／取消、PR 與 Orca 記下的 PR 狀態、取消原因、耗時）；方向只並列事實、不打分數（用途、進行中工作與「完成的定義」、最近 PR 集中在哪些 repo）；空轉三條規則 S1（24 小時內真的叫醒 agent ≥ 3 次但工作都沒動）、S2（同一個定時工作最近 3 次都失敗）、S3（同一件工作 48 小時內、最後一次狀態變更之後 ≥ 4 個分身結束且沒產出 PR；你在該工作上有任何動作就重新計算，不算進展）。門檻在 `thresholds` 的 `spin_runs`、`spin_failures`、`spin_attempts`、`spin_window_hours`。有監看的等待、等你回答、你暫停（只看 Planned）或 snooze、bot 暫停、`skipped_precheck` 都不算空轉；沒有監看的等待仍可能算進 S1。少於每 24 小時跑一次的定時工作可能不會觸發 S2。只讀 Orca，不呼叫 `gh`。
-- **報表順序**：頁首摘要 → 要你處理 → 真的卡住（含互等清單 A → B）→ 卡在誰身上（分段橫條＋可展開清單、等待時長三格與最久 5 件）→ 趨勢（14 天新增／完成、目前未完成、本週 vs 上週）→ 各 bot 總覽 → 僅供參考 → 說明。
-- **辦公室**：每桌一句「正在做：某工作」；只有 Waiting 的 bot 是「等回覆」姿勢；頭上綠黃紅燈；只有要你處理才舉手加紅框；沒工作的 bot 只在休息區；點桌子看今天完成什麼。
-- **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
+- **時間軸（歷史）**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
 - **Windows**：把本文的 `python3` 換成 `python`（或 `py`）。Orca 的輸出一律以 UTF-8 讀取，系統碼頁是 cp950 也能正常執行，不需要設 `PYTHONUTF8=1` 或 `chcp 65001`。
 - **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 預設顯示中文介面（也接受 `zh_TW`、`zh-tw`、`zh`、`EN` 等寫法；不認得的值會印一行警告並用預設語言）；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
 - **語言切換**：每次執行都會同時產生兩種語言，`--out` 是預設語言，另一種放在旁邊（例如英文的 `out/index.html` 旁邊是 `out/index.zh-TW.html`）。頁面右上角的按鈕用另一種語言標示（中文頁顯示「English」、英文頁顯示「中文」）。開哪一種語言：**靜態檔**每個檔案顯示它自己的語言（只分享一個檔案也不會被轉走），`?lang=` 會開另一個檔案，按過切換鈕之後才會跟著那次選擇（存在瀏覽器）；靜態檔不看瀏覽器語言。**即時模式**的順序是 `?lang=` → 上次按切換鈕的選擇（cookie）→ 設定檔 `language` → 瀏覽器語言。`--lang pseudo`（即時模式用 `?lang=pseudo`）是測試用的假語言：英文加長約 40%、加重音符號與括號，頁面上沒被括號包住的英文就是沒走字串表的寫死文字。
 - **即時模式（建議）**：執行 `python monitor.py --serve`，或在 Windows 上雙擊 `monitor-serve.cmd`。它會在本機 `http://127.0.0.1:8765/` 開一個小伺服器（只綁 127.0.0.1，外部連不到）並自動打開瀏覽器，不需要 Orca 排程、Windows 排程或開機常駐服務；關掉視窗或按 Ctrl+C 就停止。
-  - 頁面開著時每 10 秒向伺服器要新資料，只替換內容、不整頁重新載入，目前的分頁、24 小時／7 天選擇和展開的清單都會保留。頁首下方會顯示「資料是 N 秒前讀的」。
+  - 頁面開著時每 10 秒向伺服器要新資料，只替換內容、不整頁重新載入，目前的畫面（收件匣、歷史或辦公室）、24 小時／7 天選擇和展開的清單都會保留。頁首下方會顯示「資料是 N 秒前讀的」。
   - 沒人看就不跑：只有頁面來要資料時才讀 Orca；分頁被縮小或切到背景就停止詢問，切回來立刻更新。
   - 讀 Orca 有上限：同一份資料在 `--ttl` 秒內（預設 30，最少 5）重用，開幾個分頁都一樣；讀取進行中的其他請求會等同一次結果。所以畫面上的資料最多約舊 `ttl` + 10 秒再加一次讀取時間（預設約 45 秒），Orca 最多每 30 秒讀一次。
   - 失敗不會整頁壞掉：讀 Orca 失敗時保留上一份資料，並顯示錯誤與發生時間；失敗後一樣等 `ttl` 秒才重試。伺服器本身停掉時，頁面也會提示並保留最後的資料。第一次就讀不到時，會先顯示「還讀不到 Orca」的頁面並自動重試。

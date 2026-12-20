@@ -1,17 +1,10 @@
 """i18n: language-neutral model, string tables, pseudo language, language switch, --serve per language.
 
-Differential test: ``tests/golden/demo-<lang>.html`` is the demo page as
-origin/main rendered it before this change (commit a6f494c, via
-``monitor.build`` with ``--demo --lang <lang>``, written with LF). A committed
-golden is used instead of checking out origin/main during the test, because
-CI checkouts are shallow and the test must not need git. A later PR that
-changes the page on purpose regenerates the golden in the same commit.
-
-The golden file itself stays the untouched origin/main output. The one
-intended change to the old page in this PR (review round 1, item 5: the header
-pieces lost their trailing "." / "。" so " · " joins them cleanly) is applied
-to it in ``golden()`` below, as an exact one-place replacement, so the test
-still proves that nothing else changed.
+PR-2 replaced the page layout on purpose, so the PR-1 differential test (the
+page byte-for-byte equal to a committed origin/main golden, plus the switch)
+no longer applies and the goldens are gone. What it protected is kept without
+goldens: the switch is the only difference between a page with and without
+links, and one model renders every language without being changed.
 """
 import io
 import json
@@ -32,7 +25,7 @@ from botmonitor.i18n import (LANGUAGES, STRINGS, Ref, Strings, browser_language,
                              pick_language, strings)
 from botmonitor.render import render_page, render_waiting_page
 from botmonitor.source import load_demo
-from tests.helpers import cfg, ev, item, snap, waiting, worker
+from tests.helpers import H, NOW, cfg, ev, item, snap, waiting, worker
 from tests.test_demo_output import TextCollector, fixture_strings, words
 from tests.test_redact import free_text
 
@@ -46,23 +39,6 @@ def demo_args(**kw):
     opts = dict(demo=True, config=None, fixture=None, lang=None, dump_snapshot=None, redact=False, refresh=None)
     opts.update(kw)
     return monitor.argparse.Namespace(**opts)
-
-
-HEADER_FIX = {
-    "en": ("Read-only view of the bots&#x27; tasks and scheduled checks. · Demo data.</p>",
-           "Read-only view of the bots&#x27; tasks and scheduled checks · Demo data</p>"),
-    "zh-TW": ("資料來自各 bot 的工作與定時檢查紀錄（只讀）。 · 示範資料。</p>",
-              "資料來自各 bot 的工作與定時檢查紀錄（只讀） · 示範資料</p>"),
-}
-
-
-def golden(lang):
-    """The origin/main page with only the intended header fix applied."""
-    with open(os.path.join(HERE, "golden", f"demo-{lang}.html"), encoding="utf-8") as fh:
-        old = fh.read()
-    before, after = HEADER_FIX[lang]
-    assert old.count(before) == 1, lang
-    return old.replace(before, after)
 
 
 def run_static(*extra):
@@ -95,18 +71,19 @@ def visible_text(page):
     return "\n".join(collector.chunks)
 
 
-class DifferentialTest(unittest.TestCase):
-    """The page is byte-for-byte the old one, plus the language switch and nothing else."""
+class SwitchOnlyTest(unittest.TestCase):
+    """The language switch adds itself and nothing else; one model renders both languages."""
 
-    def test_static_pages_equal_old_pages_except_the_switch(self):
+    def test_static_pages_differ_from_plain_render_only_by_the_switch(self):
+        built = monitor.build_model(demo_args())
         for default in ("en", "zh-TW"):
             pages = run_static("--lang", default)
             other = "zh-TW" if default == "en" else "en"
             self.assertEqual(sorted(pages), sorted(["page.html", f"page.{other}.html"]))
             for name, lang in (("page.html", default), (f"page.{other}.html", other)):
                 page = pages[name]
-                self.assertEqual(SWITCH_PARTS.sub("", page), golden(lang), f"{default}: {name}")
                 self.assertEqual(len(SWITCH_PARTS.findall(page)), 3, name)
+                self.assertEqual(SWITCH_PARTS.sub("", page), monitor.render_for(built, lang, demo=True), f"{default}: {name}")
 
     def test_switch_links_the_other_file_labelled_in_its_language(self):
         pages = run_static("--lang", "en")
@@ -117,20 +94,23 @@ class DifferentialTest(unittest.TestCase):
         self.assertIn('href="page.en.html"', pages["page.html"])
         self.assertIn('href="page.html"', pages["page.en.html"])
 
-    def test_render_for_equals_old_pages(self):
-        # render_for is what --serve uses on the cached model; without links there is no switch at all.
+    def test_render_for_without_links_has_no_switch(self):
         built = monitor.build_model(demo_args())
         for lang in LANGUAGES:
-            self.assertEqual(monitor.render_for(built, lang, demo=True), golden(lang))
+            plain = monitor.render_for(built, lang, demo=True)
+            self.assertEqual(SWITCH_PARTS.findall(plain), [])
             page = monitor.render_for(built, lang, demo=True, names=monitor.static_names("index.html", lang))
-            self.assertEqual(SWITCH_PARTS.sub("", page), golden(lang))
+            self.assertEqual(SWITCH_PARTS.sub("", page), plain)
 
     def test_one_model_renders_both_languages(self):
         built = monitor.build_model(demo_args(lang="zh-TW"))
         before = json.dumps(built["model"], sort_keys=True, default=str)
-        self.assertEqual(monitor.render_for(built, "en", demo=True), golden("en"))
-        self.assertEqual(monitor.render_for(built, "zh-TW", demo=True), golden("zh-TW"))
+        en = monitor.render_for(built, "en", demo=True)
+        zh = monitor.render_for(built, "zh-TW", demo=True)
         self.assertEqual(json.dumps(built["model"], sort_keys=True, default=str), before, "rendering changed the model")
+        self.assertEqual(en, monitor.render_for(monitor.build_model(demo_args(lang="en")), "en", demo=True))
+        self.assertIn("3 things need you", en)
+        self.assertIn("有 3 件事要你處理", zh)
 
 
 class StringTableTest(unittest.TestCase):
@@ -176,6 +156,12 @@ class StringTableTest(unittest.TestCase):
 def coverage_snapshots():
     """Small snapshots that reach the branches the demo does not (empty page, lost helper, ...)."""
     yield snap([]), cfg()
+    one = item(1, "needs_you", 0.2, links=[{"kind": "pr", "ref": "acme/web#7", "url": "https://example.test/acme/web/pull/7"}])
+    yield snap([one]), cfg()                                                    # 1 thing, minutes old, has a link
+    yield {**snap([]), "bots": [], "items": {}}, cfg()                          # no bots at all
+    two_helpers = item(30, "in_progress", 10, links=[worker("running", 12), worker("running", 11)])
+    once = [{"automationId": "a1", "scheduledFor": NOW - H, "status": "failed"}]
+    yield snap([two_helpers], runs=once, automations=[{"id": "a1", "name": "Sweep", "bot": {"botId": "b1"}}]), cfg()
     answered = [ev("e1", "made", 20), ev("e2", "status", 15, to="needs_you", frm="planned"),
                 ev("e3", "commented", 10, actor="owner", text="Option B", answers="e2"),
                 ev("e4", "status", 10, actor="owner", to="planned", frm="needs_you", cause="answer")]
@@ -210,7 +196,7 @@ class CountFormTest(unittest.TestCase):
         # No silent fallback to English: a key missing from zh-TW breaks the zh-TW page only.
         model = analyze(load_demo(), cfg())
         with mock.patch.dict(STRINGS["zh-TW"]):
-            del STRINGS["zh-TW"]["sec_act"]
+            del STRINGS["zh-TW"]["sec_team"]
             with self.assertRaises(KeyError):
                 render_page(model, lang="zh-TW")
             self.assertIn("<html", render_page(model, lang="en"))
@@ -542,11 +528,10 @@ class BrowserObserveTest(unittest.TestCase):
                 browser = p.chromium.launch()
                 page = browser.new_page(viewport={"width": 390, "height": 844}, locale="en-US")
                 for lang, name in files.items():
-                    page.goto(url(name, f"?lang={lang}"))
-                    for tab in ("report", "office", "timeline"):
-                        page.click(f"#tab-{tab}")
+                    for view in ("", "#history", "?view=office"):
+                        page.goto(url(name, f"?lang={lang}" if not view else (f"?lang={lang}&view=office" if view.startswith("?") else f"?lang={lang}{view}")))
                         width = page.evaluate("document.documentElement.scrollWidth")
-                        self.assertLessEqual(width, 390, f"{lang} {tab}")
+                        self.assertLessEqual(width, 390, f"{lang} {view or 'inbox'}")
                 page.goto(url("index.html"))
                 page.click("nav.langsw a")
                 page.wait_for_url("**/index.zh-TW.html")

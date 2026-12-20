@@ -153,7 +153,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("no-store", headers["Cache-Control"])
         self.assertNotIn('http-equiv="refresh"', page)
-        for panel in ("panel-report", "panel-office", "panel-timeline"):
+        for panel in ("inbox", "panel-office", "panel-timeline"):  # the parts live mode swaps in
             self.assertIn(f'id="{panel}"', page)
         state = json.loads(html.unescape(re.search(r'id="live"[^>]*data-state="([^"]*)"', page).group(1)))
         self.assertEqual(state["version"], 1)
@@ -215,9 +215,11 @@ class StaticModeTest(unittest.TestCase):
         self.assertNotIn('id="live"', page)
 
     def test_live_page_strings_in_both_languages(self):
-        for lang, word in (("en", "Orca is read at most once every 30 s"), ("zh-TW", "Orca 最多每 30 秒讀一次")):
+        # Only the freshness line; the engineering note about read limits was dropped (PR-2 review).
+        for lang, word, gone in (("en", "Reading Orca…", "Orca is read at most once"), ("zh-TW", "正在讀取 Orca…", "Orca 最多每")):
             _, page = monitor.build(demo_args(lang=lang), live=LIVE)
             self.assertIn(word, page)
+            self.assertNotIn(gone, page)
             self.assertIn('data-state=""', page)
 
 
