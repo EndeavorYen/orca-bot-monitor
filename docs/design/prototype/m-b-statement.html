@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Option B · Weekly statement</title>
+<link rel="stylesheet" href="manager.css">
+</head>
+<body>
+<!-- Option B: a period report read top to bottom, in the order the owner asks:
+     how much -> what for -> where it went -> what looks off (with evidence) -> each bot. -->
+<div class="wrap narrow">
+  <header id="hdr"></header>
+  <h1 id="h1"></h1>
+  <p class="sub" id="sub"></p>
+  <div class="kpis" id="kpis"></div>
+  <h2 id="whereh"></h2>
+  <div class="card" id="where"></div>
+  <h2 id="qh"></h2>
+  <p class="sub" id="qsub"></p>
+  <ul class="flags" id="flags"></ul>
+  <div id="excl"></div>
+  <h2 id="ledgerh"></h2>
+  <table class="ledger" id="ledger"><tbody></tbody></table>
+  <footer id="foot"></footer>
+</div>
+<script src="manager-shared.js"></script>
+<script>
+(function () {
+  var M = OBMM, t = M.t, esc = M.esc, money = M.money;
+  M.header("title_b", '<a class="back" href="a-inbox.html">' + esc(t("back_inbox")) + '</a>');
+  var T = M.totals(), F = M.flags();
+  // the one big sentence: spend and delivery side by side
+  document.getElementById("h1").textContent = (M.lang === "zh-TW")
+    ? ("花了 " + money(T.spent) + "，交付 " + T.delivered + " 件")
+    : (money(T.spent) + " spent, " + T.delivered + " delivered");
+  document.getElementById("sub").textContent = M.TEAM.period + " · " + t("spent_note", { d: M.TEAM.priceAsOf });
+  document.getElementById("kpis").innerHTML = [
+    ["per_delivery", money(T.spent / T.delivered), t("delivered_note", { merged: T.merged, pr: T.pr })],
+    ["b_spin", money(T.by.spin), ""],
+    ["b_you", money(T.by.you), ""],
+    ["unattributed", money(M.TEAM.unattributed), t("unattr_note", { c: M.TEAM.coverage })]
+  ].map(function (k) {
+    return '<div class="kpi"><div class="l">' + esc(t(k[0])) + '</div><div class="v">' + esc(k[1]) + '</div><div class="n">' + esc(k[2]) + '</div></div>';
+  }).join("");
+
+  document.getElementById("whereh").textContent = t("where_money");
+  document.getElementById("where").innerHTML = M.bar(T.by, T.spent) + M.legend(T.by, T.spent);
+
+  document.getElementById("qh").textContent = F.length ? t("questions", { n: F.length }) : t("no_questions");
+  document.getElementById("qsub").textContent = t("questions_sub");
+  F.sort(function (a, b) { return M.flagCost(b) - M.flagCost(a); });
+  document.getElementById("flags").innerHTML = F.map(function (x) {
+    var c = M.flagCost(x);
+    return '<li class="flag t-' + x.f.type + '">' +
+      '<div><span class="k">' + esc(t("f_" + x.f.type)) + '</span> · <span class="who">' + esc(x.bot.name) +
+        (x.f.other ? ' ↔ ' + esc(x.f.other) : '') + '</span>' + (c ? ' · <span class="muted">' + esc(t("cost_of", { c: c.toFixed(2) })) + '</span>' : '') + '</div>' +
+      '<div class="acts">' + (x.f.item ? '<button type="button" class="linkbtn" data-open="#' + x.f.item + '">' + esc(t("open_task")) + ' →</button>' : '') +
+        '<button type="button" class="linkbtn" data-open="' + esc(x.bot.name) + '">' + esc(t("open_bot")) + '</button></div>' +
+      '<ul>' + M.evidence(x.f).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join("") + '</ul></li>';
+  }).join("");
+  // show what was checked and deliberately NOT flagged, so the absence of a flag is explainable
+  document.getElementById("excl").innerHTML = '<h2>' + esc(t("checked")) + '</h2>' + M.BOTS.filter(function (b) { return b.excluded || b.note; }).map(function (b) {
+    return '<p class="ex"><b>' + esc(b.name) + '</b> · ' + esc(b.excluded ? t(b.excluded.why, b.excluded.vars) : t(b.note)) + '</p>';
+  }).join("");
+
+  document.getElementById("ledgerh").textContent = t("ledger");
+  document.querySelector("#ledger tbody").innerHTML = M.BOTS.slice().sort(function (a, b) { return b.cost - a.cost; }).map(function (b) {
+    return '<tr><td><b>' + esc(b.name) + '</b></td><td class="num" data-l="' + esc(t("col_cost")) + '">' + (b.cost ? money(b.cost) : "$0") +
+      '</td><td data-l="' + esc(t("col_out")) + '">' + esc(t("out_line", b.out)) + '</td><td data-l="' + esc(t("col_gap")) + '">' + esc(t("gap_line", b.out)) + '</td></tr>';
+  }).join("");
+  Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), function (b) {
+    b.onclick = function () { M.toast(b.getAttribute("data-open")); };
+  });
+  document.getElementById("foot").textContent = t("footer");
+})();
+</script>
+</body>
+</html>

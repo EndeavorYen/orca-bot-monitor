@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Option C · Inline</title>
+<link rel="stylesheet" href="manager.css">
+</head>
+<body>
+<!-- Option C: no new page. The inbox keeps its answer; one line under it links to the
+     week's numbers, each Team button shows its cost, and the bot panel gains a
+     "cost and output" section. Cross-bot comparison is not offered. -->
+<div class="wrap narrow">
+  <header id="hdr"></header>
+  <section class="hero"><h1 id="hero"></h1><p id="herosub"></p></section>
+  <a class="weekline" id="week" href="#bot=Nova"></a>
+  <h2 id="teamh"></h2>
+  <div class="bots" id="bots"></div>
+  <footer id="foot"></footer>
+</div>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="pname" hidden></aside>
+<script src="manager-shared.js"></script>
+<script>
+(function () {
+  var M = OBMM, t = M.t, esc = M.esc, money = M.money;
+  M.header("title_c");
+  var T = M.totals(), F = M.flags();
+  document.getElementById("hero").textContent = t("inbox_hero");
+  document.getElementById("herosub").textContent = t("inbox_sub");
+  document.getElementById("week").textContent = t("week_line", { spent: T.spent.toFixed(0), del: T.delivered, q: F.length }) + " →";
+  document.getElementById("teamh").textContent = t("sec_team");
+  document.getElementById("bots").innerHTML = M.BOTS.map(function (b) {
+    var tag = b.flags.length ? '<span class="tag ' + b.flags[0].type + '">' + esc(t("f_" + b.flags[0].type)) + '</span>' : '';
+    return '<button type="button" class="bot" data-bot="' + esc(b.name) + '"><b>' + esc(b.name) + '</b>' +
+      '<span class="c">' + (b.cost ? money(b.cost) : "$0") + '</span> · ' + esc(t("out_line", b.out).split(" · ")[1]) + '<br>' + tag +
+      '<span class="more">' + esc(t("open_bot")) + ' →</span></button>';
+  }).join("");
+  var panel = document.getElementById("panel"), scrim = document.getElementById("scrim"), opener = null;
+  function open(name, from) {
+    var b = M.BOTS.filter(function (x) { return x.name === name; })[0];
+    if (!b) return;
+    opener = from || null;
+    var by = Object.assign({ unattr: 0 }, b.buckets);
+    panel.innerHTML = '<button type="button" class="linkbtn x">' + esc(t("close")) + '</button>' +
+      '<h2 id="pname">' + esc(b.name) + '</h2>' +
+      '<h3>' + esc(t("panel_money")) + '</h3>' +
+      '<div class="kpis"><div class="kpi"><div class="l">' + esc(t("spent")) + '</div><div class="v">' + (b.cost ? money(b.cost) : "$0") + '</div><div class="n">' +
+        esc(t("panel_tokens", { d: b.dispatches, s: b.sessions })) + '</div></div>' +
+        '<div class="kpi"><div class="l">' + esc(t("delivered")) + '</div><div class="v">' + b.out.pr + '</div><div class="n">' + esc(t("gap_line", b.out)) + '</div></div></div>' +
+      (b.cost ? '<div style="margin-top:10px">' + M.bar(by, b.cost) + M.legend(by, b.cost) + '</div>' : '') +
+      b.flags.map(function (f) {
+        return '<div class="flag t-' + f.type + '" style="margin-top:10px"><div><span class="k">' + esc(t("f_" + f.type)) + '</span></div><ul>' +
+          M.evidence(f).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join("") + '</ul></div>';
+      }).join("") +
+      (b.excluded ? '<p class="ex">' + esc(t(b.excluded.why, b.excluded.vars)) + '</p>' : '') +
+      (b.note ? '<p class="ex">' + esc(t(b.note)) + '</p>' : '');
+    panel.hidden = scrim.hidden = false;
+    panel.querySelector(".x").onclick = close;
+    panel.querySelector(".x").focus();
+  }
+  function close() { panel.hidden = scrim.hidden = true; if (opener) opener.focus(); history.replaceState(null, "", location.pathname + location.search); }
+  scrim.onclick = close;
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !panel.hidden) close(); });
+  Array.prototype.forEach.call(document.querySelectorAll(".bot"), function (btn) {
+    btn.onclick = function () { open(btn.getAttribute("data-bot"), btn); };
+  });
+  document.getElementById("week").onclick = function (e) { e.preventDefault(); open("Nova", this); };
+  var m = location.hash.match(/bot=(\w+)/); if (m) open(m[1]);
+  document.getElementById("foot").textContent = t("footer");
+})();
+</script>
+</body>
+</html>

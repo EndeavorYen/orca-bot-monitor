@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Option A · Team ledger</title>
+<link rel="stylesheet" href="manager.css">
+</head>
+<body>
+<!-- Option A: a separate "Team / Spend" view laid out as a sortable ledger.
+     Reached from the inbox footer and the Team section; the inbox itself does not change. -->
+<div class="wrap">
+  <header id="hdr"></header>
+  <div class="kpis" id="kpis"></div>
+  <h2 id="ledgerh"></h2>
+  <table class="ledger" id="ledger"><thead></thead><tbody></tbody></table>
+  <footer id="foot"></footer>
+</div>
+<script src="manager-shared.js"></script>
+<script>
+(function () {
+  var M = OBMM, t = M.t, esc = M.esc, money = M.money;
+  M.header("title_a", '<a class="back" href="a-inbox.html">' + esc(t("back_inbox")) + '</a>');
+  var T = M.totals();
+  document.getElementById("kpis").innerHTML = [
+    ["spent", money(T.spent), t("spent_note", { d: M.TEAM.priceAsOf })],
+    ["delivered", String(T.delivered), t("delivered_note", { merged: T.merged, pr: T.pr })],
+    ["per_delivery", money(T.spent / T.delivered), ""],
+    ["unattributed", money(M.TEAM.unattributed), t("unattr_note", { c: M.TEAM.coverage })]
+  ].map(function (k) {
+    return '<div class="kpi"><div class="l">' + esc(t(k[0])) + '</div><div class="v">' + esc(k[1]) + '</div><div class="n">' + esc(k[2]) + '</div></div>';
+  }).join("");
+  document.getElementById("ledgerh").textContent = t("ledger");
+
+  var sortKey = "cost";
+  function tags(b) {
+    var out = b.flags.map(function (f) { return '<span class="tag ' + f.type + '">' + esc(t("f_" + f.type)) + '</span>'; });
+    if (b.excluded) out.push('<span class="tag ex">' + esc(t("f_" + b.excluded.type)) + ' ✕</span>');
+    return out.join(" ");
+  }
+  function detail(b) {
+    var parts = b.flags.map(function (f) {
+      return '<div><b>' + esc(t("f_" + f.type)) + '</b><ul>' + M.evidence(f).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join("") + '</ul></div>';
+    });
+    if (b.excluded) parts.push('<p class="ex">' + esc(t(b.excluded.why, b.excluded.vars)) + '</p>');
+    if (b.note) parts.push('<p class="ex">' + esc(t(b.note)) + '</p>');
+    parts.push('<button type="button" class="linkbtn" data-open="' + esc(b.name) + '">' + esc(t("open_bot")) + ' →</button>');
+    return parts.join("");
+  }
+  function render() {
+    var rows = M.BOTS.slice().sort(function (a, b) {
+      if (sortKey === "out") return b.out.pr - a.out.pr;
+      return b.cost - a.cost;
+    });
+    document.querySelector("#ledger thead").innerHTML = '<tr><th>' + esc(t("col_bot")) + '</th><th data-s="cost">' + esc(t("col_cost")) + ' ▾</th><th data-s="out">' +
+      esc(t("col_out")) + '</th><th>' + esc(t("col_gap")) + '</th><th>' + esc(t("col_where")) + '</th><th>' + esc(t("col_flag")) + '</th></tr>';
+    document.querySelector("#ledger tbody").innerHTML = rows.map(function (b) {
+      var miniBy = Object.assign({ unattr: 0 }, b.buckets);
+      return '<tr data-bot="' + esc(b.name) + '" tabindex="0">' +
+        '<td><b>' + esc(b.name) + '</b>' + (b.role === "research" ? ' <span class="muted">' + esc(t("role_research")) + '</span>' : "") + '</td>' +
+        '<td class="num" data-l="' + esc(t("col_cost")) + '">' + (b.cost ? money(b.cost) : t("no_cost")) + '</td>' +
+        '<td data-l="' + esc(t("col_out")) + '">' + esc(t("out_line", b.out)) + '</td>' +
+        '<td data-l="' + esc(t("col_gap")) + '">' + esc(t("gap_line", b.out)) + '</td>' +
+        '<td data-l="' + esc(t("col_where")) + '">' + (b.cost ? M.bar(miniBy, b.cost).replace('class="bar"', 'class="bar mini"') : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + tags(b) + '</td></tr>' +
+        '<tr class="det" data-for="' + esc(b.name) + '" hidden><td colspan="6">' + detail(b) + '</td></tr>';
+    }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll("tr[data-bot]"), function (tr) {
+      function toggle() { var d = document.querySelector('tr.det[data-for="' + tr.getAttribute("data-bot") + '"]'); d.hidden = !d.hidden; }
+      tr.onclick = toggle; tr.onkeydown = function (e) { if (e.key === "Enter") toggle(); };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("th[data-s]"), function (th) {
+      th.onclick = function () { sortKey = th.getAttribute("data-s"); render(); };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), function (b) {
+      b.onclick = function (e) { e.stopPropagation(); M.toast(b.getAttribute("data-open")); };
+    });
+  }
+  render();
+  if (/[#&]expand/.test(location.hash)) Array.prototype.forEach.call(document.querySelectorAll("tr.det"), function (d) { if (d.querySelector("ul, .ex")) d.hidden = false; });
+  document.getElementById("foot").textContent = t("footer");
+})();
+</script>
+</body>
+</html>
