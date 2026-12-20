@@ -6,12 +6,16 @@ are open (every tab shares one cache, and concurrent requests wait for the
 same read). When a read fails, the last good page stays up next to the error.
 The server binds to 127.0.0.1 only and still never writes to Orca.
 
-Languages: ``/?lang=zh-TW`` redirects to ``/zh-TW/`` so the page's own
-relative ``data`` requests stay in that language. ``/`` uses the config
-language, else the browser's. Every language is rendered from the same cached
-read, so switching language never reads Orca again.
+Languages: every page lives at ``/<lang>/`` (``/en/``, ``/zh-TW/``,
+``/pseudo/``), so the page's own relative ``data`` requests stay in that
+language. ``/`` redirects there, choosing ``?lang=`` > the reader's last
+click on the switch (a cookie) > config ``language`` > the browser language;
+``/zh-TW`` (no slash) and other spellings redirect too. Every language is
+rendered from the same cached read, so switching language never reads Orca
+again.
 """
 import html
+import http.cookies
 import json
 import os
 import threading
@@ -21,7 +25,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from .i18n import known_language
+from .i18n import LANG_COOKIE, known_language
 from .render import LIVE_STATE_SLOT
 
 HOST = "127.0.0.1"
@@ -39,7 +43,7 @@ class PageCache:
     (``render(data, lang)`` -> HTML), or raises. Failed attempts count toward
     the limit too, so a broken Orca is not retried on every request.
     ``reads`` counts builds; rendering another language does not add one.
-    ``pick(requested, accept_language)`` chooses the language of a request.
+    ``pick(requested, accept_language, chosen)`` chooses the language of a request.
     """
 
     def __init__(self, build, ttl=DEFAULT_TTL, clock=time.time, render=None, pick=None):
@@ -88,11 +92,13 @@ class PageCache:
     def languages(self):
         return self._render is not None
 
-    def language(self, requested=None, accept_language=None):
+    def language(self, requested=None, accept_language=None, chosen=None):
         """The language to render a request in (None when this cache does not render languages)."""
         if self._render is None:
             return None
-        return self._pick(requested, accept_language) if self._pick else (known_language(requested) or "en")
+        if self._pick:
+            return self._pick(requested, accept_language, chosen)
+        return known_language(requested) or known_language(chosen, pseudo=False) or "en"
 
     def page_for(self, lang):
         """The last good page in ``lang``, rendered once per build and language."""
@@ -145,6 +151,13 @@ def make_handler(cache, waiting_page, port_ref):
             self.end_headers()
             self.wfile.write(data)
 
+        def _cookie(self, name):
+            try:
+                morsel = http.cookies.SimpleCookie(self.headers.get("Cookie") or "").get(name)
+            except http.cookies.CookieError:
+                return None
+            return morsel.value if morsel else None
+
         def _redirect(self, location):
             self.send_response(302)
             self.send_header("Location", location)
@@ -164,16 +177,21 @@ def make_handler(cache, waiting_page, port_ref):
             url = urlsplit(self.path)
             query = parse_qs(url.query)
             asked = query.get("lang", [""])[0]
-            accept = self.headers.get("Accept-Language")
-            path = url.path
-            parts = path.strip("/").split("/")
-            path_lang = known_language(parts[0]) if cache.languages and len(parts) <= 2 and parts[0] else None
-            if path_lang and parts[0] == path_lang and path.startswith(f"/{path_lang}/"):
-                lang, path = path_lang, "/" + "/".join(parts[1:])
-            elif path in ("/", "/index.html") and cache.languages and known_language(asked):
-                return self._redirect(f"/{known_language(asked)}/")
-            else:
-                lang = cache.language(asked, accept)
+            path, lang = url.path, None
+            if cache.languages:
+                accept = self.headers.get("Accept-Language")
+                chosen = self._cookie(LANG_COOKIE)
+                parts = path.split("/")  # "/zh-TW/data" -> ["", "zh-TW", "data"]
+                code = known_language(parts[1]) if len(parts) > 1 else None
+                if code:
+                    if parts[1] != code or len(parts) == 2:  # "/ZH_tw/..." or "/zh-TW": one canonical URL
+                        rest = "/".join(parts[2:])
+                        return self._redirect(f"/{code}/{rest}" + (f"?{url.query}" if url.query else ""))
+                    lang, path = code, "/" + "/".join(parts[2:])
+                elif path in ("/", "/index.html"):
+                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/")
+                else:
+                    lang = cache.language(asked, accept, chosen)
             if path in ("/", "/index.html"):
                 state = cache.get()
                 page = cache.page_for(lang)

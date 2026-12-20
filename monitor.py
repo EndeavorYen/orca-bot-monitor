@@ -16,15 +16,28 @@ import copy
 import json
 import os
 import sys
+import tempfile
 
 from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
-from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, pick_language
+from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, config_language, pick_language
 from botmonitor import serve as live_server
 from botmonitor.render import render_page, render_waiting_page
 from botmonitor.source import OrcaError, collect, load_demo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_warned = set()
+
+
+def configured_language(args, cfg):
+    """--lang, else the config's ``language`` read leniently ("zh_TW" -> "zh-TW"); unknown -> None with a warning."""
+    if args.lang:
+        return args.lang
+    code, warning = config_language(cfg.get("language"))
+    if warning and warning not in _warned:
+        _warned.add(warning)
+        print(warning, file=sys.stderr)
+    return code
 
 
 def load_inputs(args):
@@ -36,9 +49,7 @@ def load_inputs(args):
     else:
         cfg = load_config(args.config)
         snap = collect(cfg)
-    if args.lang:
-        cfg = {**cfg, "language": args.lang}
-    return cfg, snap
+    return {**cfg, "language": configured_language(args, cfg)}, snap
 
 
 def build_model(args):
@@ -62,11 +73,10 @@ def static_names(out, lang):
 def render_for(built, lang, demo=False, live=None, names=None):
     """One page of a ``build_model`` result. ``names`` (static mode) or ``live`` decides the switch links."""
     if live:
-        links = {code: f"/?lang={code}" for code in LANGUAGES if code != lang}
+        links = {code: f"/{code}/" for code in LANGUAGES if code != lang}
     else:
         links = {code: name for code, name in (names or {}).items() if code != lang}
-    return render_page(built["model"], refresh=built["refresh"], demo=demo, live=live, lang=lang, links=links,
-                       fixed=bool(built["configured"]))
+    return render_page(built["model"], refresh=built["refresh"], demo=demo, live=live, lang=lang, links=links)
 
 
 def default_language(built):
@@ -105,10 +115,10 @@ def run_server(args):
         cfg = copy.deepcopy(DEFAULTS) if args.demo and not args.config else load_config(args.config)
     except Exception:
         cfg = copy.deepcopy(DEFAULTS)
-    configured = args.lang or cfg.get("language")
+    configured = configured_language(args, cfg)
 
-    def pick(requested, accept_language):
-        return pick_language(requested, configured, accept_language)
+    def pick(requested, accept_language, chosen=None):
+        return pick_language(requested, configured, accept_language, chosen)
 
     def waiting(lang):
         return render_waiting_page(lang, cfg.get("title"), live)
@@ -116,6 +126,20 @@ def run_server(args):
     return live_server.serve(lambda: build_model(args), waiting, port=args.port, ttl=ttl,
                              open_browser=not args.no_browser,
                              render=lambda built, lang: render_for(built, lang, demo=args.demo, live=live), pick=pick)
+
+
+def write_atomic(path, text):
+    """Write to a temp file in the same folder, then rename: a reader sees the old page or the new one."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def main(argv=None):
@@ -148,10 +172,7 @@ def main(argv=None):
         return 2
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     for path, page in pages:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(page)
-        os.replace(tmp, path)
+        write_atomic(path, page)
     tot = model["totals"]
     print(f"{args.out}: {tot['bots']} bots, {tot['act']} for you, {tot['warn']} stuck, {tot['info']} fyi")
     for path, _ in pages[1:]:

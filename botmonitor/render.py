@@ -9,7 +9,7 @@ import json
 import os
 
 from .analyze import BLOCKERS, DAY_MS, HOUR_MS, SIGNALS
-from .i18n import PSEUDO, SWITCH_TO, localize, strings
+from .i18n import LANG_COOKIE, SWITCH_TO, localize, strings
 from .office import cubicle_svg, lounge_figure_svg, shirt_for
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -579,12 +579,13 @@ def render_live_bar(t, live):
 LANG_STORE_KEY = "orca-bot-monitor.lang"
 
 
-def render_lang_switch(lang, t, links, mode="static", fixed=False):
+def render_lang_switch(lang, t, links, mode="static"):
     """The language switch: one link to the other language, labelled in that language.
 
     ``links`` maps each other language to its page (a file name in static
-    mode, ``/?lang=..`` in ``--serve`` mode). The script beside it opens the
-    reader's last choice, or the browser language when the config sets none.
+    mode, ``/<lang>/`` in ``--serve`` mode). The script beside it remembers a
+    click; a static file then opens the reader's last choice (and never
+    guesses from the browser language).
     Returns ``(markup, css, script)``; all three are only this switch.
     """
     to = SWITCH_TO[lang]
@@ -592,11 +593,11 @@ def render_lang_switch(lang, t, links, mode="static", fixed=False):
         return "", "", ""
     other = strings(to)
     markup = (f'<nav class="langsw" aria-label="{e(t["lang_switch"])}" data-lang="{e(lang)}" data-mode="{e(mode)}"'
-              f' data-fixed="{1 if fixed or lang == PSEUDO else 0}" data-alts="{e(json.dumps(links, sort_keys=True))}">'
+              f' data-alts="{e(json.dumps(links, sort_keys=True))}">'
               f'<a href="{e(links[to])}" hreflang="{e(other["html_lang"])}" lang="{e(other["html_lang"])}"'
               f' data-lang-to="{e(to)}">{e(other["lang_name"])}</a></nav>')
     css = f'<style id="langsw-css">{_asset("lang.css")}</style>'
-    script = f'<script id="langsw-js">{_asset("lang.js").replace("__STORE_KEY__", LANG_STORE_KEY)}</script>'
+    script = f'<script id="langsw-js">{_asset("lang.js").replace("__STORE_KEY__", LANG_STORE_KEY).replace("__COOKIE__", LANG_COOKIE)}</script>'
     return markup, css, script
 
 
@@ -614,17 +615,16 @@ def render_waiting_page(language, title, live):
         f'<div id="tip" role="status" hidden></div><script>{_asset("app.js")}</script></body></html>')
 
 
-def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None, fixed=False):
+def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
     """``live`` (``{"poll": s, "ttl": s}``) switches to ``--serve`` mode: no meta refresh, a live status line.
 
     ``lang`` defaults to the model's language. ``links`` (language -> URL of
-    that language's page) adds the language switch; ``fixed`` means the config
-    chose the language, so the browser language is not used.
+    that language's page) adds the language switch.
     """
     lang = lang or model["language"]
     t = strings(lang)
     model = localize(model, t)
-    switch, switch_css, switch_js = render_lang_switch(lang, t, links or {}, "live" if live else "static", fixed)
+    switch, switch_css, switch_js = render_lang_switch(lang, t, links or {}, "live" if live else "static")
     clock = Clock(model["now"], model.get("timezone"), t)
     title = model["title"] or t["default_title"]
     notes = [t["generated"].format(time=clock.stamp(model["now"])), t["source"]]

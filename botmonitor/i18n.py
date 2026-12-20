@@ -21,9 +21,9 @@ STRINGS = {
         "item_ref": "task {n}", "item_ref_redacted": "task #{n}", "schedule_ref_redacted": "schedule #{n}",
         "tab_report": "Report", "tab_office": "Office", "tab_timeline": "Timeline",
         "generated": "Updated {time}",
-        "source": "Read-only view of the bots' tasks and scheduled checks.",
-        "redacted": "Redacted: task titles and notes are hidden.",
-        "demo": "Demo data.",
+        "source": "Read-only view of the bots' tasks and scheduled checks",
+        "redacted": "Redacted: task titles and notes are hidden",
+        "demo": "Demo data",
         # live mode (--serve)
         "live_age": "Data read {age} ago",
         "live_sec": "{n} s", "live_min": "{n} min",
@@ -187,9 +187,9 @@ STRINGS = {
         "item_ref": "工作 {n}", "item_ref_redacted": "工作 #{n}", "schedule_ref_redacted": "定時工作 #{n}",
         "tab_report": "報表", "tab_office": "辦公室", "tab_timeline": "時間軸",
         "generated": "更新時間 {time}",
-        "source": "資料來自各 bot 的工作與定時檢查紀錄（只讀）。",
-        "redacted": "已遮蔽：工作標題與備註都已隱藏。",
-        "demo": "示範資料。",
+        "source": "資料來自各 bot 的工作與定時檢查紀錄（只讀）",
+        "redacted": "已遮蔽：工作標題與備註都已隱藏",
+        "demo": "示範資料",
         "live_age": "資料是 {age}前讀的",
         "live_sec": "{n} 秒", "live_min": "{n} 分鐘",
         "live_loading": "正在讀取 Orca…",
@@ -345,6 +345,8 @@ PSEUDO = "pseudo"
 DEFAULT_LANGUAGE = "en"
 # The language each page's switch leads to (the pseudo page leads back to English).
 SWITCH_TO = {"en": "zh-TW", "zh-TW": "en", PSEUDO: "en"}
+# --serve: the switch stores the reader's choice here so "/" can open it.
+LANG_COOKIE = "orca_bot_monitor_lang"
 # Keys that are not prose: the pseudo language keeps them as they are.
 _NOT_PROSE = ("html_lang", "list_sep", "lang_name", "never")
 
@@ -429,13 +431,34 @@ def strings(lang):
     return Strings(STRINGS[lang], lang)
 
 
+# Other spellings people put in a config or URL (compared lower-case, "_" read as "-").
+_ALIASES = {"zh": "zh-tw", "zh-hant": "zh-tw", "zh-hant-tw": "zh-tw"}
+
+
 def known_language(value, pseudo=True):
-    """The language code for ``value`` (case-insensitive), or None when it is not one we have."""
-    value = (value or "").strip().lower()
+    """The language code for ``value``, or None when it is not one we have.
+
+    Case and separator do not matter: "EN" -> "en"; "zh", "zh_TW", "zh-tw" -> "zh-TW".
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower().replace("_", "-")
+    value = _ALIASES.get(value, value)
     for code in LANGUAGES + ((PSEUDO,) if pseudo else ()):
         if value == code.lower():
             return code
     return None
+
+
+def config_language(value):
+    """(code or None, warning or None) for the config's ``language``. Unknown values warn, never raise."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    code = known_language(value, pseudo=False)
+    if code:
+        return code, None
+    return None, (f"warning: unknown language {value!r} in the config; using the default "
+                  f"({' or '.join(LANGUAGES)} are supported)")
 
 
 def browser_language(accept_language):
@@ -456,11 +479,12 @@ def browser_language(accept_language):
     return "zh-TW" if best and best.startswith("zh") else DEFAULT_LANGUAGE
 
 
-def pick_language(requested=None, configured=None, accept_language=None):
-    """``?lang=`` > config ``language`` > browser language. Unknown values are skipped.
+def pick_language(requested=None, configured=None, accept_language=None, chosen=None):
+    """``?lang=`` > the reader's last choice on the switch > config ``language`` > browser language.
 
-    The page itself adds the reader's last choice (kept in the browser) between
-    ``?lang=`` and the config, because only the browser knows it.
+    Unknown values are skipped. ``chosen`` is the last choice, which ``--serve``
+    reads from a cookie the switch sets. Static files never use the browser
+    language: each file shows its own language (see ``assets/lang.js``).
     """
-    return (known_language(requested) or known_language(configured, pseudo=False)
-            or browser_language(accept_language))
+    return (known_language(requested) or known_language(chosen, pseudo=False)
+            or known_language(configured, pseudo=False) or browser_language(accept_language))

@@ -6,7 +6,14 @@ origin/main rendered it before this change (commit a6f494c, via
 golden is used instead of checking out origin/main during the test, because
 CI checkouts are shallow and the test must not need git. A later PR that
 changes the page on purpose regenerates the golden in the same commit.
+
+The golden file itself stays the untouched origin/main output. The one
+intended change to the old page in this PR (review round 1, item 5: the header
+pieces lost their trailing "." / "。" so " · " joins them cleanly) is applied
+to it in ``golden()`` below, as an exact one-place replacement, so the test
+still proves that nothing else changed.
 """
+import io
 import json
 import os
 import re
@@ -41,9 +48,21 @@ def demo_args(**kw):
     return monitor.argparse.Namespace(**opts)
 
 
+HEADER_FIX = {
+    "en": ("Read-only view of the bots&#x27; tasks and scheduled checks. · Demo data.</p>",
+           "Read-only view of the bots&#x27; tasks and scheduled checks · Demo data</p>"),
+    "zh-TW": ("資料來自各 bot 的工作與定時檢查紀錄（只讀）。 · 示範資料。</p>",
+              "資料來自各 bot 的工作與定時檢查紀錄（只讀） · 示範資料</p>"),
+}
+
+
 def golden(lang):
+    """The origin/main page with only the intended header fix applied."""
     with open(os.path.join(HERE, "golden", f"demo-{lang}.html"), encoding="utf-8") as fh:
-        return fh.read()
+        old = fh.read()
+    before, after = HEADER_FIX[lang]
+    assert old.count(before) == 1, lang
+    return old.replace(before, after)
 
 
 def run_static(*extra):
@@ -268,13 +287,100 @@ class LanguageChoiceTest(unittest.TestCase):
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             monitor.main(["--demo", "--lang", "xx"])
 
-    def test_default_follows_browser_unless_config_sets_it(self):
+    def test_default_language_is_null_and_static_writes_english_first(self):
         self.assertIsNone(config_mod.DEFAULTS["language"])
+        with open(os.path.join(os.path.dirname(HERE), "config.example.json"), encoding="utf-8") as fh:
+            self.assertIsNone(json.load(fh)["language"])
         pages = run_static()  # demo ignores config.local.json: no configured language
         self.assertEqual(html_lang(pages["page.html"]), "en")
-        self.assertIn('data-fixed="0"', pages["page.html"])
-        pages = run_static("--lang", "en")
-        self.assertIn('data-fixed="1"', pages["page.html"])
+        self.assertEqual(html_lang(pages["page.zh-TW.html"]), "zh-Hant")
+
+
+class ConfigLanguageTest(unittest.TestCase):
+    """A config ``language`` in another spelling works; an unknown one warns and falls back, never crashes."""
+
+    def run_with(self, value):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = os.path.join(tmp, "config.json")
+            with open(conf, "w", encoding="utf-8") as fh:
+                json.dump({"language": value}, fh)
+            out = os.path.join(tmp, "out", "page.html")
+            err = io.StringIO()
+            monitor._warned.clear()
+            with mock.patch("sys.stdout"), mock.patch("sys.stderr", err):
+                code = monitor.main(["--demo", "--config", conf, "--out", out])
+            files = sorted(os.listdir(os.path.dirname(out)))
+            with open(out, encoding="utf-8") as fh:
+                return code, html_lang(fh.read()), files, err.getvalue()
+
+    def test_spellings_are_normalized(self):
+        for value, lang, files in (("zh", "zh-Hant", ["page.en.html", "page.html"]),
+                                   ("zh_TW", "zh-Hant", ["page.en.html", "page.html"]),
+                                   ("zh-tw", "zh-Hant", ["page.en.html", "page.html"]),
+                                   ("ZH-TW", "zh-Hant", ["page.en.html", "page.html"]),
+                                   ("EN", "en", ["page.html", "page.zh-TW.html"]),
+                                   (" en ", "en", ["page.html", "page.zh-TW.html"])):
+            code, got, names, err = self.run_with(value)
+            self.assertEqual((code, got, names, err), (0, lang, files, ""), value)
+
+    def test_unknown_falls_back_with_one_warning(self):
+        for value in ("fr", "klingon", "pseudo", 123, ["en"], ""):
+            code, got, names, err = self.run_with(value)
+            self.assertEqual((code, got, names), (0, "en", ["page.html", "page.zh-TW.html"]), value)
+            if value == "":
+                self.assertEqual(err, "")
+            else:
+                self.assertEqual(len(err.strip().splitlines()), 1, value)
+                self.assertIn("warning: unknown language", err)
+
+    def test_config_language_helper(self):
+        self.assertEqual(i18n.config_language("zh_tw"), ("zh-TW", None))
+        self.assertEqual(i18n.config_language(None), (None, None))
+        code, warning = i18n.config_language("fr")
+        self.assertIsNone(code)
+        self.assertIn("'fr'", warning)
+
+
+class HeaderJoinTest(unittest.TestCase):
+    def test_header_pieces_join_cleanly(self):
+        for redact in (False, True):
+            built = monitor.build_model(demo_args(redact=redact))
+            for lang in ("en", "zh-TW"):  # pseudo pads with "·" on purpose
+                for live in (None, LIVE):
+                    text = visible_text(monitor.render_for(built, lang, demo=True, live=live))
+                    for bad in ("。 ·", "· ·"):
+                        self.assertNotIn(bad, text, (lang, redact, bool(live)))
+                sub = re.search(r'<p class="sub">([^<]*)</p>', monitor.render_for(built, lang, demo=True)).group(1)
+                self.assertFalse(re.search(r"[。.]\s*(?:·|$)", sub), sub)
+                self.assertEqual(len(sub.split(" · ")), 4 if redact else 3, sub)
+
+
+class AtomicWriteTest(unittest.TestCase):
+    def test_replaces_whole_file_and_leaves_no_temp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "index.html")
+            monitor.write_atomic(path, "old")
+            monitor.write_atomic(path, "new")
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "new")
+            self.assertEqual(os.listdir(tmp), ["index.html"])
+
+    def test_failed_write_keeps_the_old_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "index.html")
+            monitor.write_atomic(path, "old")
+            with mock.patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                monitor.write_atomic(path, "new")
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "old")
+            self.assertEqual(os.listdir(tmp), ["index.html"])
+
+
+class SwitchCssTest(unittest.TestCase):
+    def test_touch_target_at_least_44px(self):
+        with open(os.path.join(os.path.dirname(HERE), "botmonitor", "assets", "lang.css"), encoding="utf-8") as fh:
+            css = fh.read()
+        self.assertRegex(css, r"\.langsw a\{[^}]*min-height:44px")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -296,8 +402,8 @@ class ServeLanguageTest(unittest.TestCase):
         def render(built, lang):
             return monitor.render_for(built, lang, demo=True, live=LIVE)
 
-        def pick(requested, accept):
-            return pick_language(requested, configured, accept)
+        def pick(requested, accept, chosen=None):
+            return pick_language(requested, configured, accept, chosen)
 
         self.cache = serve.PageCache(counted, ttl=30, render=render, pick=pick)
         self.server = serve.make_server(self.cache, lambda lang: render_waiting_page(lang, None, LIVE), port=0)
@@ -307,10 +413,12 @@ class ServeLanguageTest(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def get(self, path, accept=None, follow=True):
+    def get(self, path, accept=None, follow=True, cookie=None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}")
         if accept:
             req.add_header("Accept-Language", accept)
+        if cookie:
+            req.add_header("Cookie", cookie)
         opener = urllib.request.build_opener() if follow else urllib.request.build_opener(NoRedirect)
         try:
             with opener.open(req, timeout=10) as resp:
@@ -326,7 +434,7 @@ class ServeLanguageTest(unittest.TestCase):
         self.assertEqual((status, url.endswith("/zh-TW/")), (200, True))
         self.assertEqual(html_lang(zh), "zh-Hant")
         self.assertIn('data-lang-to="en">English</a>', zh)
-        self.assertIn('href="/?lang=en"', zh)
+        self.assertIn('href="/en/"', zh)
         data = json.loads(self.get("/zh-TW/data?have=0")[2])
         self.assertEqual(html_lang(data["html"]), "zh-Hant")
         data = json.loads(self.get("/en/data?have=0")[2])
@@ -355,10 +463,36 @@ class ServeLanguageTest(unittest.TestCase):
         self.start()
         self.assertEqual(html_lang(self.get("/", accept="zh-TW,zh;q=0.9")[2]), "zh-Hant")
         self.assertEqual(html_lang(self.get("/", accept="de-DE")[2]), "en")
-        self.assertIn('data-fixed="0"', self.get("/")[2])
         self.start(args=demo_args(lang="en"), configured="en")
         self.assertEqual(html_lang(self.get("/", accept="zh-TW")[2]), "en")
-        self.assertIn('data-fixed="1"', self.get("/")[2])
+
+    def test_every_language_has_the_same_url_shape(self):
+        self.start()
+        self.assertEqual(self.get("/", accept="en-US", follow=False)[:2], (302, "/en/"))
+        self.assertEqual(self.get("/", accept="zh-TW", follow=False)[:2], (302, "/zh-TW/"))
+        self.assertEqual(self.get("/index.html", accept="en", follow=False)[:2], (302, "/en/"))
+        self.assertEqual(self.get("/zh-TW", follow=False)[:2], (302, "/zh-TW/"))
+        self.assertEqual(self.get("/en", follow=False)[:2], (302, "/en/"))
+        self.assertEqual(self.get("/zh_tw/data?have=1", follow=False)[:2], (302, "/zh-TW/data?have=1"))
+        status, url, page = self.get("/zh-TW")
+        self.assertEqual((status, url.endswith("/zh-TW/"), html_lang(page)), (200, True, "zh-Hant"))
+        en = self.get("/en/")[2]
+        self.assertIn('href="/zh-TW/"', en)
+        self.assertEqual(self.reads, 1)
+
+    def test_last_choice_cookie_beats_config_and_browser_but_not_lang_param(self):
+        self.start(args=demo_args(lang="en"), configured="en")
+        cookie = "orca_bot_monitor_lang=zh-TW"
+        self.assertEqual(self.get("/", accept="en", cookie=cookie, follow=False)[:2], (302, "/zh-TW/"))
+        self.assertEqual(self.get("/?lang=en", cookie=cookie, follow=False)[:2], (302, "/en/"))
+        for junk in ("orca_bot_monitor_lang=xx", "orca_bot_monitor_lang=pseudo", 'bad"cookie;;=', ""):
+            self.assertEqual(self.get("/", accept="zh-TW", cookie=junk, follow=False)[:2], (302, "/en/"), junk)
+
+    def test_live_switch_sets_the_cookie(self):
+        self.start()
+        page = self.get("/en/")[2]
+        self.assertIn("orca_bot_monitor_lang", page)
+        self.assertIn('data-mode="live"', page)
 
     def test_redacted_switch_en_to_zh_leaks_nothing(self):
         demo = load_demo()
@@ -416,14 +550,28 @@ class BrowserObserveTest(unittest.TestCase):
                 page.goto(url("index.html"))
                 page.click("nav.langsw a")
                 page.wait_for_url("**/index.zh-TW.html")
-                page.goto(url("index.html"))  # the last choice wins over the browser language
+                page.goto(url("index.html"))  # the reader's own last click is followed
                 page.wait_for_url("**/index.zh-TW.html")
                 self.assertEqual(page.evaluate("document.documentElement.lang"), "zh-Hant")
                 page.goto(url("index.zh-TW.html", "?lang=en"))  # ?lang= wins over the last choice
                 page.wait_for_url("**/index.html?lang=en")
-                zh_browser = browser.new_page(locale="zh-TW")  # no choice yet, no config language
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                for odd in ("constructor", "__proto__", "%", "toString"):  # never an error, last choice still applies
+                    page.goto(url("index.html", f"?lang={odd}"))
+                    page.wait_for_url("**/index.zh-TW.html")
+                    self.assertEqual(errors, [], odd)
+                height = page.evaluate("document.querySelector('nav.langsw a').getBoundingClientRect().height")
+                self.assertGreaterEqual(height, 44)
+                # Static files never follow the browser language: each file shows its own language.
+                zh_browser = browser.new_page(locale="zh-TW")
                 zh_browser.goto(url("index.html"))
-                zh_browser.wait_for_url("**/index.zh-TW.html")
+                zh_browser.wait_for_timeout(500)
+                self.assertTrue(zh_browser.url.endswith("/index.html"), zh_browser.url)
+                en_browser = browser.new_page(locale="en-US")
+                en_browser.goto(url("index.zh-TW.html"))
+                en_browser.wait_for_timeout(500)
+                self.assertTrue(en_browser.url.endswith("/index.zh-TW.html"), en_browser.url)
                 browser.close()
 
 
