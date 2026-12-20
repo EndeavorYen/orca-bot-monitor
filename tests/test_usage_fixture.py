@@ -235,6 +235,9 @@ class OrcaShapeTests(unittest.TestCase):
     def test_public_worker_rows_and_worktree_ids(self):
         wt = re.compile(self.spec["orca_public"]["worktree_id"])
         text = re.compile(self.spec["orca_public"]["time_text"])
+        for field in self.spec["orca_public"]["worker_list_row"]["page_required"]:
+            self.assertTrue(get(self.public["worker_list"], field)[0], field)
+        self.assertNotIn("nextCursor", self.public["worker_list"], "the cursor is under page, not at the top")
         for row in self.public["worker_list"]["workers"]:
             self.assertIn("dispatchId", row)
             self.assertRegex(row["resource"]["worktreeId"], wt)

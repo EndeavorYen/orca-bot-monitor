@@ -50,7 +50,7 @@
        "resource": {"worktreeId": "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "originDispatchId": "ctx_fxb1", "ownerDispatchId": "ctx_fxb3"}}
     ],
     "scope": {"source": "all"},
-    "nextCursor": null
+    "page": {"limit": 100, "total": 3, "hasMore": false, "nextCursor": null}
   },
   "worker_show": {
     "ctx_fxb3": {"dispatch": {"id": "ctx_fxb3", "dispatchedAt": "2031-03-04 14:00:00", "completedAt": "2031-03-04 14:30:00"},

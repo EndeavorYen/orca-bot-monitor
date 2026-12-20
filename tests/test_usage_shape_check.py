@@ -56,7 +56,7 @@ class ShapeCheckTests(unittest.TestCase):
 
         with mock.patch.object(builtins, "open", guarded):
             code, text = self.run_check()
-        self.assertEqual(code, 0, text)
+        self.assertEqual(code, 2, text)  # a source could not be read
         self.assertIn("unreadable: PermissionError (1)", text)
         self.assertIn("1 source(s) could not be read", text)
         self.assertIn("assistant_rows=", text)  # the other logs were still read
@@ -97,6 +97,36 @@ class ShapeCheckTests(unittest.TestCase):
             check.check_orca_internal(spec, report, folder)
         self.assertEqual(report.drift, 0, out.getvalue())
         self.assertIn("dispatch_contexts_rows=7", out.getvalue())
+
+    def orca_cli(self, worker_list):
+        def fake(cmd, *a, **kw):
+            args = tuple(cmd[1:])
+            if args[:2] == ("bot", "list"):
+                result = {"bots": []}
+            elif args[:2] == ("orchestration", "worker-list"):
+                result = worker_list
+            else:
+                raise AssertionError(args)
+            return mock.Mock(stdout=json.dumps({"result": result}))
+
+        out, report = io.StringIO(), check.Report()
+        with open(check.SHAPES, encoding="utf-8") as fh:
+            spec = json.load(fh)["orca_public"]
+        with mock.patch.object(check.subprocess, "run", fake), contextlib.redirect_stdout(out):
+            check.check_orca_cli(spec, report, "orca")
+        return report, out.getvalue()
+
+    def test_worker_list_page_is_checked(self):
+        with open(os.path.join(FIXTURE, "orca", "public.json"), encoding="utf-8") as fh:
+            listed = json.load(fh)["worker_list"]
+        report, text = self.orca_cli(listed)
+        self.assertEqual(report.drift, 0, text)
+        self.assertIn("worker_rows=3", text)
+        moved = dict(listed, nextCursor=None)
+        del moved["page"]  # the cursor at the top level, as the reader once assumed
+        report, text = self.orca_cli(moved)
+        self.assertGreater(report.drift, 0)
+        self.assertIn("worker list: page.nextCursor", text)
 
 
 if __name__ == "__main__":

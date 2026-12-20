@@ -10,7 +10,8 @@ Prints only field names and counts: never a value, a path, an id or any
 message text. A file or database that cannot be read is counted by exception
 class name (never its message, which can hold a path) and the check goes on.
 Exit 1 when a required field is missing somewhere (the reader's assumptions
-have drifted), 2 when the check itself failed, else 0.
+have drifted), 2 when the check itself failed or a source could not be read,
+else 0.
 """
 import argparse
 import collections
@@ -236,7 +237,11 @@ def check_orca_cli(spec, report, command):
                 elif not isinstance(link.get("startedAt"), int):
                     miss["dispatch link: startedAt is epoch ms (or null when state is missing)"] += 1
     wt = re.compile(spec["worktree_id"])
-    for row in run("orchestration", "worker-list", "--full", "--limit", "20").get("workers") or []:
+    listed = run("orchestration", "worker-list", "--full", "--limit", "20")
+    for field in spec["worker_list_row"]["page_required"]:
+        if not get(listed, field)[0]:
+            miss[f"worker list: {field}"] += 1
+    for row in listed.get("workers") or []:
         counts["worker_rows"] += 1
         found, value = get(row, "resource.worktreeId")
         if found and value and not wt.match(value):
@@ -331,7 +336,7 @@ def run_checks(args):
     if report.errors:
         summary += f"; {report.errors} source(s) could not be read"
     print("shape check: " + summary)
-    return 1 if report.drift else 0
+    return 2 if report.errors else 1 if report.drift else 0
 
 
 if __name__ == "__main__":
