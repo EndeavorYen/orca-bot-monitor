@@ -1,6 +1,6 @@
 # 「老闆 / HR 視角」：錢花到哪、換到什麼、誰在浪費
 
-> 狀態：**設計提案，等待 owner 核准**。本 PR 只有文件、靜態 prototype 與截圖，沒有任何 production 程式碼。
+> 狀態：**owner 已核准選項 B 與 §7 全部建議預設（2026-12-21）**，並依 architect 的修正更新 §3.2、§3.5、§3.7、§7（D5、D6、D7）。本 PR 只有文件、靜態 prototype 與截圖，沒有任何 production 程式碼。
 > 依循 cowork skill 的 Stage 1（Design First）。接續 [`next-phase.md`](next-phase.md)，特別是 §3.4（Orca 給得出什麼）與 §3.5（先例）。
 > 所有「已驗證」的說法都是 2026-12-21 在本機用**唯讀**指令實際跑出來的；只記欄位名稱、資料形狀與筆數，**沒有把任何 transcript、prompt、標題、名稱或路徑放進 repo**。
 
@@ -15,7 +15,7 @@
 - **指標**（§3）：花費、交付（分 4 級，活動量永遠不算產出）、完成 vs 指派、浪費、「很忙、沒進度」（取代「裝忙」這個字）、多餘／重疊。每個標籤都附**需要的證據**與**必須排除的誤報**；畫面只列證據，不給分數，不用 LLM 或關鍵字比對。
 - **建議**（§5）：**選項 B「週報」**當主體（獨立頁，不動收件匣的 5 秒答案），把選項 A 的 bot 帳本放在週報底部，選項 C 的「bot 面板加一段花費與產出」放到後面的 PR。
 - **PR 拆分**（§6）：M-0 用去識別化 fixture 鎖定資料形狀 → M-1 用量讀取與歸屬（只有資料）→ M-2 指標與標籤（只有 model）→ M-3 週報頁 → M-4 bot 面板與 plugin。
-- **要 owner 決定的**（§7）：價格表、期間、要顯示哪些標籤、能不能讀 transcript（只讀 usage 欄位）、能不能讀 Orca 內部資料庫。
+- **已決定**（§7，2026-12-21）：owner 接受全部建議預設，主體採選項 B。L3「已 merge」改用 Orca 自己記錄的 PR 狀態（不呼叫 `gh`）；Orca 內部資料庫只當唯讀、需手動開啟、在畫面上標「實驗性」的備援。
 
 ---
 
@@ -39,7 +39,7 @@ Q1 是其他題的分母，所以先處理資料可行性。
 ### 2.1 怎麼驗證的
 
 - 全部是唯讀：JSON 用 Python 讀；SQLite 用 `file:<db>?mode=ro` 開；只印欄位名稱、型別、筆數與 join 成功率。字串值一律在印出前把英數字換成 `x`，只看形狀。
-- 沒有呼叫任何付費 API；沒有用 `gh` 查 PR 狀態以外的東西。
+- 沒有呼叫任何付費 API；沒有用 `gh` 查 PR 狀態。
 - scratch 腳本放在暫存目錄，沒有 commit。
 
 ### 2.2 可行性總表
@@ -64,7 +64,8 @@ Q1 是其他題的分母，所以先處理資料可行性。
 | bot 自己的對話（不是 worker）的花費 | `orchestration.db` 的 `bot_conversation_acts_for.session_id` 等 | Q1 | **未驗證** | 有 session id 欄位，但沒確認它能對到哪個 agent session、用哪個帳號跑 |
 | item 狀態、done-means、取消 | `orca bot item list --json`（公開）；`bot-items.sqlite` 的 `items`（內部） | Q2、Q3 | **已驗證**（內部欄位）／**部分**（CLI JSON 是否帶 `done_means` 仍待 fixture 確認，同 next-phase §3.4.2） | `items` 有 `done_means`（670 件中 666 件有值）、`close_note`、`status`（`done` 632、`canceled` 26、`working` 10…）、`closed_at` |
 | PR link | `item_links.kind = pr`（內部）；`orca bot item link` 文件（公開） | Q2 | **已驗證** | link `kind` 有 `dispatch` 790、`pr` 474、`url` 189、`automation` 21；394 件 item 有 PR link。（解答 next-phase §3.2 的「PR link 的 kind 名稱」：是 `pr`） |
-| Orca 看到的 PR 事件 | `agent-session-domain.db` 的 `pr_chat_actions`（`opened` / `pushed`）、`pr_check_events`（`success` / `failure`）（內部） | Q2 | **部分** | **沒有 merge 狀態**。要 merge 仍須 `gh`（網路 + 登入） |
+| Orca 記錄的 PR 狀態 | `orca bot item list --json` 中 item link 的 `pr.state`（公開；PR-3 已合併的 `botmonitor/history.py:69-90` `item_prs()` 在讀） | Q2（L3） | **已驗證**（程式已合併） | `kind = pr` 的 link（以及帶 PR 的 dispatch link）上的 `pr.state`：`merged`、`closed`、`open`、`draft`。這是 **Orca 最後一次看到的狀態**，不是即時查詢；`history.py` 在 model 裡標 `pr_state_source: "orca_last_seen"`。不需要 `gh`、網路或登入 |
+| Orca 看到的 PR 事件 | `agent-session-domain.db` 的 `pr_chat_actions`（`opened` / `pushed`）、`pr_check_events`（`success` / `failure`）（內部） | Q2 | **部分** | 只有開 PR、push 與 check 結果；merge 狀態改用上一列的 `pr.state` |
 | Orca 統計 | `orca-stats.json`（內部） | — | **部分** | `totalAgentsSpawned`、`totalPRsCreated`、`totalAgentTimeMs`、`countedPRs[]`（PR URL）。全域累計，沒有 bot 維度 |
 | 訂閱額度 | `orca-usage-readings.json`（內部） | Q1 的「錢」 | **未驗證**（語意） | `series` 以 `local|<provider>|<id>` 為 key，`windowMinutes` 是 300 或 10080（5 小時與 7 天視窗），點是 3 個整數。看起來是訂閱額度用量，**沒驗證**三個數字的意思 |
 | git 產出 | dispatch 的 `worktree_id` 指到的 worktree：`git log --numstat` | Q5 的反證 | **已驗證**（可行） | 標準 git，唯讀。只用來回答「有沒有留下 commit」，**不當產出量** |
@@ -119,7 +120,9 @@ bot ──bot_work──▶ dispatch(ctx_…) ──dispatch_contexts──▶ O
 | L0 活動 | token、dispatch、commit、行數 | §2.2 | **不算**，只當證據 |
 | L1 說完成 | item `status = done`，但沒有 PR / URL / 檔案 link | item、`item_links` | **不算**交付，列在「說完成、但沒東西可查」 |
 | L2 有東西可查 | item `done` 且有 `pr` / `url` / 檔案 link | 同上 | **算**（預設的「交付」） |
-| L3 已 merge | L2 且 PR 已 merge | `gh pr view`（需 D6 核准） | 算，並另外計數 |
+| L3 已 merge | L2 且連結的 PR `pr.state = merged`（Orca 最後看到的狀態） | item link 的 `pr.state`（`history.py` `item_prs()`，不呼叫 `gh`） | 算，並另外計數；畫面標「依 Orca 最後看到的狀態」 |
+
+**L3 的失敗模式**：Orca 沒再看到的 PR（例如在 GitHub 上 merge 後 Orca 沒有更新）會停在舊狀態，所以 merge 數是「依 Orca 最後看到的狀態」，可能**少算**，不會多算；`pr.state` 缺席時算 L2、不猜。
 
 研究、review 這類工作本來就不產 PR：owner 可以在 config 把 bot 標成 `role: research`（**owner 宣告的結構化欄位**，不是從文字猜），這類 bot 的 L1 視為交付。
 
@@ -150,7 +153,7 @@ bot ──bot_work──▶ dispatch(ctx_…) ──dispatch_contexts──▶ O
 
 ### 3.5 「很忙、沒進度」（取代「裝忙」）
 
-「裝忙」暗示動機；我們只看得到行為，所以改叫**「很忙、沒進度」**（busy, no progress）。
+Owner 原本用的詞是「**裝忙**」和「**冗員**」。文件刻意在畫面上改用「**很忙、沒進度**」（busy, no progress）和「**有花費、沒交付**」（cost, no delivery）：「裝忙」「冗員」都是在判斷動機或人的價值，而我們只觀察得到**行為**（花費、dispatch、狀態事件、link、commit）。Owner 之後若想換用自己的詞，**只能改 config 裡的文案**（標籤字串），不改判斷規則與證據條件。
 
 - **需要的證據（全部成立才標）**：同一件 open item，期間內 (a) 花費 ≥ 該 bot 期間花費中位數的 2 倍或 ≥ config 門檻；(b) ≥ 3 次 dispatch；(c) 從第一次 dispatch 起**沒有任何狀態事件**；(d) 沒有新增 PR / URL / 檔案 link；(e) dispatch 的 worktree 在這段時間**沒有新 commit**。畫面逐條列出 (a)–(e) 的實際值。
 - **必須排除**：item 是 `needs_you` 或 owner 暫停 / snooze；Waiting 且有啟用的監看（`rules.watching`）；bot 被暫停；owner 在 item 上有事件後重新計算（借 OpenHands `mark_resumed`）；`role: research` 的 bot 不看 (d)(e)；live 分身只有 1 個且還沒結束（長任務，沒有「重複」證據，維持 next-phase 的「要留意」）。
@@ -163,6 +166,8 @@ bot ──bot_work──▶ dispatch(ctx_…) ──dispatch_contexts──▶ O
 - **這不是「說謊」的指控**：很多工作的產出是一段回覆。標籤的目的是讓 owner 抽查。
 
 ### 3.7 多餘與重疊（Redundancy / overlap）
+
+（Owner 的原詞是「冗員」；畫面用「有花費、沒交付」，理由見 §3.5。）
 
 - **有花費、沒交付**：30 天內花費 > 0 且 L2+ 交付 = 0。**排除**：同期間有 item 在等 owner（顯示「卡在你」的金額）；`role: research`；bot 建立不到 30 天。
 - **30 天沒工作**：沒有 item、沒有真的叫醒的 run。**注意它不花錢**（precheck 跳過不叫醒 agent），所以只是「閒置席位」，不是浪費；頁面明講「閒置時不花錢」。
@@ -273,6 +278,7 @@ bot ──bot_work──▶ dispatch(ctx_…) ──dispatch_contexts──▶ O
 - **範圍**：`botmonitor/usage.py`：讀 agent JSONL 的 **usage 欄位**（`message.id`、`requestId`、`timestamp`、`model`、`usage.*`），依 §2.3 切 dispatch 時間窗；dispatch 時間窗來自公開 CLI（`orca orchestration dispatch-show` / `worker-show`）或 Orca 內部檔（依 D5）；每個 session 一個快取（檔案大小 + mtime），不重讀。只讀、只用標準函式庫。
 - **驗收**：(1) 去重：同一 `message.id` 多列只算一次；(2) 一個 session 接 3 個 dispatch 時，token 依時間窗分給 3 個 dispatch，總和不變；(3) 窗外的 token 進「無法歸屬」；(4) 覆蓋率計算正確；(5) 全部只用 fixture，測試不碰真實 home 目錄（沿用隔離做法：`HOME` / `USERPROFILE` / `APPDATA` 指到暫存目錄）。
 - **Negative test**：讀取器的輸出（model、HTML、JSON、log）中，搜尋 fixture 裡 user / assistant 文字內容的任何片段 → 0 筆；JSONL 有壞行 → 跳過並計數，不 crash；未知 model → 「未定價」，不算 0；設定關閉讀 transcript（D4 = 否）→ 完全不開檔。
+- **降級要求**：公開介面（CLI / plugin API / agent 本機 JSONL）是主路徑。Orca 內部資料庫**不存在、打不開、或 schema 變了**（缺表、缺欄、JSON 形狀不同）時，M-1 必須照常產出結果，只是覆蓋率較低；不得 crash、不得靜默把缺的部分算成 0。內部資料庫路徑預設關閉（config 開啟），開啟時畫面標「實驗性」並顯示它多貢獻了多少覆蓋率。測試：fixture 分別缺整個 DB、缺一張表、缺一個欄位 → exit 0、覆蓋率下降且數字正確、model 帶 `internal_source: unavailable`。
 - **大小**：中。
 
 ### M-2　指標與標籤（只有 model，畫面不變）
@@ -299,17 +305,19 @@ bot ──bot_work──▶ dispatch(ctx_…) ──dispatch_contexts──▶ O
 
 ---
 
-## 7. 需要 owner 決定的事（每項附建議預設）
+## 7. Owner 的決定（已決定：2026-12-21 接受全部建議預設）
 
-| # | 決定 | 選項 | **建議預設** |
+Owner 核准選項 B（週報），並接受下表每一項的建議預設。D5、D6、D7 依 architect 的修正寫成最終版本。
+
+| # | 決定 | 選項 | **決定（＝建議預設）** |
 | --- | --- | --- | --- |
 | D1 | **錢怎麼算** | (a) API 價格估算；(b) 訂閱額度百分比；(c) 兩者 | **(a)**，標「以 API 價格估算」。價格表由 owner 從官方價格頁填入 `config.local.json` 並寫上 `as_of`；repo 只放虛構範例。若確認是訂閱制，再加 (b) |
 | D2 | **期間** | 7 天 / 30 天 / 自訂 | **7 天為預設、可切 30 天**；「多餘 / 閒置」固定看 30 天 |
 | D3 | **用量來源** | (a) 讀 agent 本機 JSONL（分 type，能算錢）；(b) plugin `agent.listSessions`（官方，只有總數）；(c) 兩者 | **(a)**，plugin 存在時用 (b) 交叉檢查 |
 | D4 | **transcript 隱私** | 讀 JSONL 時只取 usage 相關欄位 / 完全不讀 | **只讀 `message.id`、`requestId`、`timestamp`、`model`、`usage.*` 與 session 的 `cwd`**；不讀、不存、不輸出任何訊息文字；可用 config 完全關閉。dispatch id 優先從 Orca 取得，**不靠解析 prompt 文字** |
-| D5 | **能不能讀 Orca 內部資料庫** | (a) 可以（覆蓋率高，但 Orca 升級可能壞掉）；(b) 只用公開 CLI / plugin API | **(b) 為主**：dispatch 時間窗用公開 CLI；bot → dispatch 的對應若公開介面給不出，再以 (a) 唯讀補上並標「實驗性」，同時向 Orca 提功能請求（在 CLI 或 plugin API 公開 dispatch 的 agent session id，或讓 worker 帶 `OTEL_RESOURCE_ATTRIBUTES`） |
-| D6 | **PR merge 狀態** | 呼叫 `gh` / 不呼叫 | **不呼叫**（沿用 next-phase §10.7）；交付以 L2 為準，L3 欄顯示「未查」 |
-| D7 | **要顯示哪些標籤** | 全部 / 部分 | **顯示**「很忙、沒進度」「說完成、沒東西可查」「有花費、沒交付（30 天）」「重疊」「30 天沒工作」；**不顯示**任何分數、排名名次、「裝忙」「浪費者」這類字眼 |
+| D5 | **能不能讀 Orca 內部資料庫** | (a) 可以（覆蓋率高，但 Orca 升級可能壞掉）；(b) 只用公開 CLI / plugin API | **公開介面優先**：dispatch 時間窗等一律先用公開 CLI / plugin API / agent 本機 JSONL。Orca 內部資料庫只當**唯讀、需在 config 手動開啟（opt-in）的備援**，畫面上標「**實驗性**」並**顯示覆蓋率**（含它多補了多少）。內部資料庫缺席或 schema 改變時 M-1 照常運作、覆蓋率較低（§6 M-1 的降級要求）。同時向 Orca 提功能請求（在 CLI 或 plugin API 公開 dispatch 的 agent session id，或讓 worker 帶 `OTEL_RESOURCE_ATTRIBUTES`） |
+| D6 | **PR merge 狀態** | 呼叫 `gh` / 用 Orca 記錄的 `pr.state` | **用 Orca 記錄的 `pr.state`，不呼叫 `gh`**（PR-3 `history.py` 已在讀）。L3「已 merge」計數標「依 Orca 最後看到的狀態」 |
+| D7 | **要顯示哪些標籤** | 全部 / 部分 | **顯示**「很忙、沒進度」「說完成、沒東西可查」「有花費、沒交付（30 天）」「重疊」「30 天沒工作」；**不顯示**任何分數、排名名次。Owner 原本說「裝忙」「冗員」，畫面刻意不用（只看得到行為，§3.5）；owner 之後可只透過 config 文案改字，規則不變 |
 | D8 | **研究 / review 型 bot** | 在 config 宣告 `role` / 不分 | **在 config 宣告**，避免把正常的「沒 PR」當成問題 |
 
 ---
