@@ -78,15 +78,23 @@ def default_config_path():
     return os.path.join(root, "config.local.json")
 
 
-def load_config(path=None):
-    """Return the merged config. ``path=None`` tries config.local.json."""
+def load_config(path=None, warn=None):
+    """Return the merged config. ``path=None`` tries config.local.json.
+
+    ``warn(msg)`` receives warnings (default: print to stderr). A file whose top
+    level is not an object is ignored with a warning, like bad thresholds."""
+    warn = warn or (lambda msg: print(msg, file=sys.stderr))
     if path is None:
         path = default_config_path()
         if not os.path.exists(path):
             return copy.deepcopy(DEFAULTS)
     with open(path, encoding="utf-8") as fh:
-        cfg = _merge(DEFAULTS, json.load(fh))
-    validate_thresholds(cfg)
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        warn(f"warning: the config must be a JSON object (got {type(data).__name__}); using the defaults")
+        data = {}
+    cfg = _merge(DEFAULTS, data)
+    validate_thresholds(cfg, warn)
     return cfg
 
 

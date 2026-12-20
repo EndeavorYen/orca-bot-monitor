@@ -1,14 +1,12 @@
 """Small fixes that earlier reviews deferred: --serve paths and cookie, file modes, config, history."""
 import http.client
-import http.cookiejar
 import io
 import os
 import re
 import tempfile
 import threading
 import unittest
-import urllib.request
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 
 import monitor
 from botmonitor import config as config_mod
@@ -56,10 +54,6 @@ class ServeRoutesTest(unittest.TestCase):
         finally:
             conn.close()
 
-    def lang_cookie(self, resp):
-        found = [c for c in resp.headers.get_all("Set-Cookie") or [] if c.startswith(LANG_COOKIE + "=")]
-        return found[0] if found else None
-
     # -- 1. unknown languages and path variants go to the default page --------
 
     def test_unknown_language_and_path_variants_redirect_to_the_default_page(self):
@@ -99,69 +93,22 @@ class ServeRoutesTest(unittest.TestCase):
         self.assertEqual(self.raw("/en/index.html")[0], 200)
         self.assertEqual(self.raw("/ZH_tw/data?have=1")[1].getheader("Location"), "/zh-TW/data?have=1")
 
-    # -- 2. an explicit language URL updates the remembered choice ------------
+    # -- the remembered choice is written by the switch's click only ---------
 
-    def test_opening_a_language_url_sets_the_cookie(self):
-        status, resp, _ = self.raw("/zh-TW/", {"Accept-Language": "en"})
-        self.assertEqual(status, 200)
-        cookie = self.lang_cookie(resp)
-        self.assertIn(f"{LANG_COOKIE}=zh-TW;", cookie)
-        self.assertRegex(cookie, r"Path=/;")
-        self.assertRegex(cookie, r"Max-Age=31536000")
-        self.assertIn("SameSite=Strict", cookie)
-        self.assertNotIn("HttpOnly", cookie)  # the switch's own script must be able to overwrite it
-        self.assertIn(f"{LANG_COOKIE}=en;", self.lang_cookie(self.raw("/en/index.html")[1]))
+    def test_the_server_never_sets_a_cookie(self):
+        for path in ("/zh-TW/", "/en/", "/en/index.html", "/pseudo/", "/zh-TW/data?have=0", "/data",
+                     "/?lang=en", "/?lang=zh-TW", "/", "/fr/", "/zh-TW//", "/zh-TW", "/ZH_tw/", "/healthz"):
+            for headers in ({"Accept-Language": "zh-TW"}, {"Cookie": f"{LANG_COOKIE}=en"}):
+                status, resp, _ = self.raw(path, headers)
+                self.assertIn(status, (200, 302), path)
+                self.assertEqual(resp.headers.get_all("Set-Cookie"), None, path)
 
-    def test_lang_param_is_remembered_when_it_lands_on_the_page(self):
-        status, resp, _ = self.raw("/?lang=en", {"Accept-Language": "zh-TW"})
-        self.assertEqual((status, resp.getheader("Location")), (302, "/en/"))
-        self.assertEqual(resp.headers.get_all("Set-Cookie"), None)  # the page it leads to sets it
-        self.assertIn(f"{LANG_COOKIE}=en;", self.lang_cookie(self.raw("/en/", {"Accept-Language": "zh-TW"})[1]))
-        # the explicit choice replaces an older one
-        both = {"Cookie": f"{LANG_COOKIE}=zh-TW"}
-        self.assertIn(f"{LANG_COOKIE}=en;", self.lang_cookie(self.raw("/en/", both)[1]))
-        # ... and an unknown ?lang= is not a choice: the server picks, so the page it leads to is not remembered
-        status, resp, _ = self.raw("/?lang=xx", {"Accept-Language": "en"})
-        self.assertEqual((status, resp.getheader("Location")), (302, "/en/"))
-        self.assertIsNone(self.lang_cookie(resp))
-        self.assertEqual(len(resp.headers.get_all("Set-Cookie")), 1)
-
-    def test_an_unchanged_choice_and_background_requests_do_not_touch_the_cookie(self):
-        same = {"Cookie": f"{LANG_COOKIE}=zh-TW"}
-        self.assertIsNone(self.lang_cookie(self.raw("/zh-TW/", same)[1]))
-        # An open tab polls its own language; a stale tab must not overwrite a newer choice.
-        self.assertIsNone(self.lang_cookie(self.raw("/zh-TW/data?have=0", {"Cookie": f"{LANG_COOKIE}=en"})[1]))
-        self.assertIsNone(self.lang_cookie(self.raw("/pseudo/")[1]))  # a test language is never remembered
-
-    def test_a_language_the_server_picked_is_not_remembered(self):
-        # "/" picks zh-TW from the browser and redirects; that is not the reader's choice.
-        status, resp, _ = self.raw("/", {"Accept-Language": "zh-TW"})
-        self.assertEqual((status, resp.getheader("Location")), (302, "/zh-TW/"))
-        auto = resp.headers.get_all("Set-Cookie")
-        self.assertEqual(len(auto), 1)
-        self.assertNotIn(LANG_COOKIE, auto[0])
-        status, resp, _ = self.raw("/zh-TW/", {"Cookie": auto[0].split(";")[0]})
-        self.assertEqual(status, 200)
-        self.assertIsNone(self.lang_cookie(resp))
-        # once the marker is gone, typing the URL is a choice again
-        self.assertIsNotNone(self.lang_cookie(self.raw("/zh-TW/")[1]))
-
-    def test_browser_round_trip_keeps_the_typed_language(self):
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        base = f"http://127.0.0.1:{self.port}"
-
-        def final_url(path, accept):
-            req = urllib.request.Request(base + path, headers={"Accept-Language": accept})
-            with opener.open(req, timeout=10) as resp:
-                return resp.geturl()[len(base):]
-
-        self.assertEqual(final_url("/", "en"), "/en/")  # nothing chosen yet: the browser language
-        self.assertEqual(final_url("/zh-TW/", "en"), "/zh-TW/")  # typed: now remembered
-        self.assertEqual(final_url("/", "en"), "/zh-TW/")
-        self.assertEqual(final_url("/fr/", "en"), "/zh-TW/")
-        self.assertEqual(final_url("/?lang=en", "zh-TW"), "/en/")
-        self.assertEqual(final_url("/", "zh-TW"), "/en/")
+    def test_a_stored_choice_is_only_read(self):
+        # The cookie (written by the switch) still outranks config and browser, and an explicit URL still wins the request.
+        cookie = {"Cookie": f"{LANG_COOKIE}=zh-TW", "Accept-Language": "en"}
+        self.assertEqual(self.raw("/", cookie)[1].getheader("Location"), "/zh-TW/")
+        self.assertEqual(self.raw("/en/", cookie)[0], 200)
+        self.assertEqual(self.raw("/", cookie)[1].getheader("Location"), "/zh-TW/")  # ... and did not change it
 
 
 class PlainCacheKeepsItsNotFoundTest(unittest.TestCase):
@@ -275,6 +222,79 @@ class BadThresholdsTest(unittest.TestCase):
         self.assertEqual((fixed["thresholds"]["spin_runs"], fixed["thresholds"]["spinning_hours"]), (1, 5))
         self.assertEqual(len(warnings), 1)
         self.assertEqual(config_mod.validate_thresholds({}, warn=warnings.append)["thresholds"]["spin_runs"], 3)
+
+
+# --- a config file that is not an object --------------------------------------
+
+class ConfigTopLevelTest(unittest.TestCase):
+    def test_a_config_that_is_not_an_object_falls_back_to_the_defaults_with_a_warning(self):
+        for raw, kind in (("[]", "list"), ("[1]", "list"), ("null", "NoneType"), ('"x"', "str"), ("5", "int"),
+                          ("true", "bool")):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "config.json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(raw)
+                warnings = []
+                loaded = config_mod.load_config(path, warn=warnings.append)
+            self.assertEqual(loaded, config_mod.DEFAULTS, raw)
+            self.assertEqual(warnings, [f"warning: the config must be a JSON object (got {kind}); using the defaults"], raw)
+
+    def test_the_default_warning_goes_to_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("[]")
+            err = io.StringIO()
+            with redirect_stderr(err):
+                config_mod.load_config(path)
+        self.assertIn("must be a JSON object", err.getvalue())
+
+    def test_the_command_line_survives_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("[]")
+            out = os.path.join(tmp, "page.html")
+            with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(monitor.main(["--demo", "--config", path, "--out", out]), 0)
+            self.assertTrue(os.path.exists(out))
+
+
+class WarnOncePerProcessTest(unittest.TestCase):
+    """--serve builds again on every refresh; a config problem is reported once, not on every read."""
+
+    def setUp(self):
+        monitor._warned.clear()
+        self.addCleanup(monitor._warned.clear)
+
+    def reads(self, body, n=3):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(body)
+            args = demo_args(config=path)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                for _ in range(n):
+                    monitor.build_model(args)
+        return [line for line in err.getvalue().splitlines() if line.startswith("warning")]
+
+    def test_threshold_warnings_are_printed_once(self):
+        lines = self.reads('{"thresholds": {"spin_runs": "many"}}')
+        self.assertEqual(len([l for l in lines if "spin_runs" in l]), 1)
+        self.assertEqual(len(lines), len(set(lines)))
+
+    def test_each_distinct_warning_still_appears(self):
+        lines = self.reads('{"thresholds": null, "language": "klingon"}')
+        self.assertEqual(sorted(l.split(":")[1].split()[0] for l in lines), ["thresholds", "unknown"])
+
+    def test_top_level_warning_is_printed_once(self):
+        self.assertEqual(len(self.reads("[]")), 1)
+
+    def test_a_new_process_warns_again(self):
+        self.assertEqual(len(self.reads("[]")), 1)
+        monitor._warned.clear()
+        self.assertEqual(len(self.reads("[]")), 1)
 
 
 # --- 6. a pr object with nothing in it is not a PR ------------------------------
