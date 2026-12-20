@@ -69,6 +69,7 @@ git clone https://github.com/EndeavorYen/orca-bot-monitor.git
 cd orca-bot-monitor
 python3 monitor.py --demo --out out/demo.html   # try it with demo data
 python3 monitor.py                              # real data -> out/index.html
+python3 monitor.py --serve                      # live page that stays fresh while open
 ```
 
 You need Python 3.9 or newer and the Orca CLI. The CLI command is taken from `$ORCA_CLI_COMMAND` and falls back to `orca`.
@@ -78,6 +79,7 @@ You need Python 3.9 or newer and the Orca CLI. The CLI command is taken from `$O
 ```
 python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
                    [--redact] [--demo] [--lang en|zh-TW] [--dump-snapshot FILE]
+                   [--serve [--port 8765] [--ttl 30] [--no-browser]]
 ```
 
 - `--refresh N` makes the page reload itself every N seconds. `0` turns this off. The default comes from the config (300).
@@ -103,7 +105,26 @@ Copy `config.example.json` to `config.local.json` and edit the copy. `config.loc
 | `event_cache` | `"out/.event-cache.json"` | cache for task events; `null` turns it off |
 | `ok_run_statuses`, `in_flight_run_statuses`, `skipped_run_statuses`, `failed_run_statuses` | see `botmonitor/config.py` | how run statuses are read; an unknown status counts as still running unless it contains fail, error, timeout, abort or crash |
 
+## Live mode: always fresh when you open it
+
+```sh
+python3 monitor.py --serve          # Windows: double-click monitor-serve.cmd
+```
+
+This starts a small web server on `http://127.0.0.1:8765/` (this machine only) and opens the page in your browser. No Orca automation, scheduled task or background service is needed. Close the window (or press Ctrl+C) to stop it.
+
+- **Fresh while you look.** The open page asks the server for new data every 10 seconds and swaps the content in place, without a full reload; the tab, the 24 h / 7 d choice and open lists stay as they were. A line under the headline says how many seconds ago the data was read.
+- **Nothing runs when nobody looks.** Orca is read only when a page asks. A hidden tab (minimized, or another tab in front) stops asking, and asks again the moment you come back. With no page open the server just sleeps.
+- **A cap on Orca reads.** One read is reused for `--ttl` seconds (default 30, minimum 5), however many tabs are open; requests that arrive during a read wait for that same read. So the data on screen is at most about `ttl` + 10 seconds plus one read old (about 45 seconds with the defaults), and Orca is read at most once every 30 seconds.
+- **Failures do not break the page.** If a read fails, the page keeps the last good data and shows the error and its time next to the age; a failed read also waits `ttl` before the next try. If the server itself stops, the page says so and keeps the last data. Before the first successful read you see a short "could not read Orca yet" page that retries by itself.
+- **Safe defaults.** The server binds to 127.0.0.1 only and answers only requests addressed to `127.0.0.1` or `localhost`. It still never writes to Orca. If port 8765 is taken by another running monitor, it opens that one instead of starting a second; if it is taken by something else, a free port is used.
+- All the usual options apply: `--config`, `--lang`, `--redact`, `--demo` (try `python3 monitor.py --serve --demo`). `--out` and `--refresh` are not used in this mode.
+
+`monitor-serve.cmd` runs `py -3 monitor.py --serve` (or `python` when the `py` launcher is missing) from the repository folder, and passes extra options through, for example `monitor-serve.cmd --lang zh-TW`. To put it on the desktop, right-click it and choose *Send to > Desktop (create shortcut)*.
+
 ## Run it every 10 minutes with an Orca automation
+
+If you prefer a static file (for example, to open it from another tool), the original way still works:
 
 Create an Orca automation that runs every 10 minutes, and put the monitor in the automation's **precheck** instead of in its prompt:
 
@@ -136,6 +157,7 @@ python3 scripts/privacy_check.py --commits
 - `botmonitor/analyze.py`: signal levels, who each task waits on, trends, office poses, timeline marks and redaction
 - `botmonitor/rules.py`: the structured-first rules (owner decisions, pauses, watched waits, references) and their text fallbacks
 - `botmonitor/render.py`, `office.py`, `assets/`: the HTML, the pixel sprites, the CSS and JS
+- `botmonitor/serve.py`: `--serve` mode, the local server and the rate-limited page cache
 - `scripts/screenshots.py`: screenshots of each view with headless Chrome or Chromium (`--mobile`, `--dark`)
 - `tests/`: unittest suites for every signal rule, redaction, demo output and the privacy check
 
@@ -151,7 +173,14 @@ python3 scripts/privacy_check.py --commits
 - **時間軸**：預設隱藏「沒事跳過」的檢查，可勾選顯示；圖例用文字說明形狀。
 - **Windows**：把本文的 `python3` 換成 `python`（或 `py`）。Orca 的輸出一律以 UTF-8 讀取，系統碼頁是 cp950 也能正常執行，不需要設 `PYTHONUTF8=1` 或 `chcp 65001`。
 - **設定**：把 `config.example.json` 複製成 `config.local.json`（已列入 gitignore）再修改。`"language": "zh-TW"` 顯示中文介面；`bot_aliases`、`humans` 可補充 bot 別名與審查者名字。
-- **排程**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，不會叫醒 agent，也不花 token。
+- **即時模式（建議）**：執行 `python monitor.py --serve`，或在 Windows 上雙擊 `monitor-serve.cmd`。它會在本機 `http://127.0.0.1:8765/` 開一個小伺服器（只綁 127.0.0.1，外部連不到）並自動打開瀏覽器，不需要 Orca 排程、Windows 排程或開機常駐服務；關掉視窗或按 Ctrl+C 就停止。
+  - 頁面開著時每 10 秒向伺服器要新資料，只替換內容、不整頁重新載入，目前的分頁、24 小時／7 天選擇和展開的清單都會保留。頁首下方會顯示「資料是 N 秒前讀的」。
+  - 沒人看就不跑：只有頁面來要資料時才讀 Orca；分頁被縮小或切到背景就停止詢問，切回來立刻更新。
+  - 讀 Orca 有上限：同一份資料在 `--ttl` 秒內（預設 30，最少 5）重用，開幾個分頁都一樣；讀取進行中的其他請求會等同一次結果。所以畫面上的資料最多約舊 `ttl` + 10 秒再加一次讀取時間（預設約 45 秒），Orca 最多每 30 秒讀一次。
+  - 失敗不會整頁壞掉：讀 Orca 失敗時保留上一份資料，並顯示錯誤與發生時間；失敗後一樣等 `ttl` 秒才重試。伺服器本身停掉時，頁面也會提示並保留最後的資料。第一次就讀不到時，會先顯示「還讀不到 Orca」的頁面並自動重試。
+  - 一樣不寫入 Orca。8765 埠被另一個監控頁占用時，會直接打開那一個而不是再開一個；被其他程式占用時改用空的埠。`--config`、`--lang`、`--redact`、`--demo` 照常可用（可以先試 `python monitor.py --serve --demo`）；此模式不使用 `--out` 與 `--refresh`。
+  - 想放到桌面：在 `monitor-serve.cmd` 上按右鍵 →「傳送到 → 桌面（建立捷徑）」。額外參數可以直接接在後面，例如 `monitor-serve.cmd --lang zh-TW`。
+- **排程（靜態檔，原本的用法仍可用）**：建立一個每 10 分鐘跑的 Orca 自動化，在 precheck 裡執行 `python3 monitor.py ...; exit 1`。precheck 以非 0 結束，Orca 就會略過這次執行，不會叫醒 agent，也不花 token。
 - **隱私**：真實資料只會留在本機，`config.local.json`、`out/`、`.privacy-denylist` 都不進 git。分享截圖前請用 `--redact` 遮蔽標題與備註。push 前請先跑 `python3 scripts/privacy_check.py --commits`。
 
 ## License
