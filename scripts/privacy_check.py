@@ -68,6 +68,45 @@ def scan_text(text, denylist=()):
     return found
 
 
+# Squash merges add a trailer like "Co-authored-by: Name <...>" with a GitHub noreply address.
+# Only that exact shape is exempt from the email rule: trailer key, a name without "@",
+# one angle-bracket address of the form [<numeric id>+]<GitHub username>@users.noreply.github.com
+# (username: ASCII alphanumerics and hyphens, 1-39 chars, no leading hyphen), nothing after it,
+# in the final paragraph of the message. Every other rule still scans the whole line.
+_TRAILER = re.compile(
+    r"^(?i:Co-authored-by|Signed-off-by):[ \t]+[^<>@]*"
+    r"<(?:[0-9]+\+)?[A-Za-z0-9][A-Za-z0-9-]{0,38}@users\.noreply\.github\.com>[ \t]*$",
+    re.A | re.I)
+_TRAILER_SHAPE = re.compile(r"^[A-Za-z0-9-]+:[ \t]+\S")
+
+
+def scan_commit_message(text, denylist=()):
+    """Like scan_text, but allow GitHub noreply emails in trailer lines only.
+
+    Everything else (a noreply email in the body, a trailer with any other
+    address, hex ids, uuids, tokens, denylist terms, ...) is still reported.
+    """
+    lines = text.splitlines()
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1  # trailing blank lines do not count as a paragraph
+    start = end
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    # The final paragraph is a trailer block only if a blank line precedes it, so
+    # start > 0 (a lone paragraph is the subject, never a trailer), and only if every
+    # line in it looks like "Key: value" (prose mixed in makes it ordinary body text).
+    is_block = start > 0 and all(_TRAILER_SHAPE.match(x) for x in lines[start:end])
+    found = []
+    for idx, line in enumerate(lines):
+        trailer = is_block and start <= idx < end and _TRAILER.match(line)
+        for no, kind, what in scan_text(line, denylist):
+            if trailer and kind == "email":
+                continue  # the pattern guarantees this line's only "@" is the noreply address
+            found.append((idx + 1, kind, what))
+    return found
+
+
 def _git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", check=True).stdout
@@ -119,7 +158,7 @@ def main(argv=None):
         for entry in filter(None, (x.strip() for x in log.split("\x1e"))):
             sha, _, body = entry.partition("\0")
             commits += 1
-            for no, kind, what in scan_text(body, deny):
+            for no, kind, what in scan_commit_message(body, deny):
                 print(f"commit {sha[:10]} message line {no}: {kind}: {what}")
                 problems += 1
 
