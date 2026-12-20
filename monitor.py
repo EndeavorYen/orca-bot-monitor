@@ -152,6 +152,8 @@ def print_json(args):
         code = 0
     except (OrcaError, FileNotFoundError) as exc:
         payload, code = {"ok": False, "error": str(exc)}, 2
+    except Exception as exc:  # anything else still answers in JSON, so a front end never parses a traceback
+        payload, code = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 2
     text = json.dumps(payload, ensure_ascii=False)
     if out is not None:
         out.write(text.encode("utf-8") + b"\n")
@@ -199,6 +201,8 @@ def main(argv=None):
                            f" minimum {live_server.MIN_TTL})")
     live.add_argument("--no-browser", action="store_true", help="with --serve, do not open a browser")
     args = ap.parse_args(argv)
+    if args.json and args.serve:
+        ap.error("--json prints once and exits; it cannot be combined with --serve")
     if args.serve:
         return run_server(args)
     if args.json:

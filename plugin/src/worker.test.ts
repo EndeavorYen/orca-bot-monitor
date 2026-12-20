@@ -16,10 +16,11 @@ test('reads monitor.py --demo --json and updates the status bar', async () => {
   assert.equal(r.inbox.text['zh-TW'].answer, '有 3 件事要你處理')
   const updates = host.callsOf('statusBar.update') as { text: string; tone: string; tooltip: string }[]
   const lastUpdate = updates[updates.length - 1]
-  // Count plus the oldest wait; red because the oldest waited over a day.
-  assert.equal(lastUpdate.text, '3 · 6 天')
-  assert.equal(lastUpdate.tone, 'danger')
-  assert.equal(lastUpdate.tooltip, '有 3 件事要你處理, 最久等了 6 天 (示範資料). 第一件：工作 153 · Switch image CDN. 點一下重新整理。')
+  // Demo data is marked and never alarming: a demo marker and a neutral tone, even at 6 days.
+  assert.equal(lastUpdate.text, '示範 3 · 最久 6 天')
+  assert.equal(lastUpdate.tone, 'neutral')
+  assert.equal(lastUpdate.tooltip, '有 3 件事要你處理, 最久等了 6 天 (示範資料). 點一下重新整理。 第一件：工作 153 · Switch image CDN')
+  assert.ok(lastUpdate.tooltip.length <= 200)
   // A second read inside the TTL reuses the answer: no new process, no new status update.
   const before = updates.length
   await worker.request('inbox.get', {})
@@ -62,7 +63,7 @@ test('statusFor: zero is calm', () => {
       text: { en: { answer: 'Nothing needs you', sub: '', cards: [] }, 'zh-TW': { answer: '沒有要你處理的事', sub: '', cards: [] } }
     }
   }
-  assert.deepEqual(main.statusFor(r, 'en'), { id: 'count', text: '0', icon: 'check', tone: 'neutral', tooltip: 'Nothing needs you. ' })
+  assert.deepEqual(main.statusFor(r, 'en'), { id: 'count', text: '0', icon: 'check', tone: 'neutral', tooltip: 'Nothing needs you.' })
 })
 
 test('statusFor: a fresh wait is a warning, not red', () => {
@@ -80,7 +81,7 @@ test('statusFor: a fresh wait is a warning, not red', () => {
     }
   }
   const s = main.statusFor(r, 'en')
-  assert.equal(s.text, '1 · 2 h')
+  assert.equal(s.text, '1 · oldest 2 h')
   assert.equal(s.tone, 'warning')
 })
 

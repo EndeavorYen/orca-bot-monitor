@@ -104,6 +104,18 @@ class InboxJson(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(data, {"ok": False, "error": "orca not found"})
 
+    def test_any_exception_is_json_and_exit_2(self):
+        code, data = run_json("--json", collect=mock.Mock(side_effect=KeyError("items")))
+        self.assertEqual(code, 2)
+        self.assertEqual(data, {"ok": False, "error": "KeyError: 'items'"})
+
+    def test_json_with_serve_is_refused(self):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit) as stop:
+            monitor.main(["--json", "--serve"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("cannot be combined with --serve", err.getvalue())
+
     def test_writes_no_page(self):
         with mock.patch.object(monitor, "write_atomic") as write:
             run_json("--demo", "--json")

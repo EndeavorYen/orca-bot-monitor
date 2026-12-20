@@ -37,7 +37,7 @@ Captured in Orca with demo data. Each image shows the default sidebar width (349
 
 | State | Images |
 | --- | --- |
-| Inbox, cards first, folded sections below | `v0.1-inbox-en-349.png`, `v0.1-inbox-zh-tw-280.png` |
+| Inbox, cards first, folded sections below | `v0.1-inbox-en-349.png` (the zh-TW 280 px shot was cropped by the shot tool and is replaced by `r1-inbox-zh-tw-280.png`) |
 | Keep an eye on / Done today / Team folded, and "Open full page" for a `--serve` address | `v0.1-sections-fullpage-url-zh-tw-349.png` |
 | Full page set to a file path (shown to open by hand; Orca only opens web links) | `v0.1-sections-fullpage-file-en-349.png`, `v0.1-fullpage-file-zh-tw-280.png` |
 | Full page not set up | `v0.1-fullpage-not-set-en-280.png` |
@@ -47,3 +47,27 @@ Captured in Orca with demo data. Each image shows the default sidebar width (349
 
 The sections are shown folded: opening one with `plugin shot --act` needs Orca's window hidden.
 Their contents (5 + 2 + 8 rows for the demo data) are checked by `src/panel.test.tsx`.
+
+## Review round 1
+
+Captured in Orca with demo data only (`monitor.py --demo`, or the demo inbox cut to one card so the
+full page line is in view). Light theme only, for the reason above.
+
+| State | Images |
+| --- | --- |
+| Demo inbox: "Demo data" on the first line, neutral box and cards (no red or yellow), copy note above the cards, "select and run in a terminal" on each action, the first card's age shown once | `r1-inbox-en-280.png`, `r1-inbox-en-349.png`, `r1-inbox-zh-tw-280.png`, `r1-inbox-zh-tw-349.png` |
+| Full page with a `--serve` address: the address is shown next to the button | `r1-fullpage-url-en-280.png`, `r1-fullpage-url-zh-tw-280.png` |
+| Full page set to a file: the path in a code block | `r1-fullpage-file-en-280.png`, `r1-fullpage-file-zh-tw-280.png` |
+| Full page not set up: one readable instruction | `r1-fullpage-none-en-280.png`, `r1-fullpage-none-zh-tw-280.png` |
+| Wrong monitor folder: the fix, then the raw message labelled as such | `r1-error-monitordir-en-280.png`, `r1-error-monitordir-zh-tw-280.png` |
+| Status bar, demo: "Demo 3 · oldest 6 days" / 「示範 3 · 最久 6 天」, neutral (cropped to the plugin's own item, 2x) | `r1-statusbar-en.png`, `r1-statusbar-zh-tw.png` |
+| Status bar, error | `r1-statusbar-error-en.png`, `r1-statusbar-error-zh-tw.png` |
+
+About the cropped 280 px shots: `orca plugin shot --width 280` sometimes captures the layout from the
+previous, wider shot and cuts its left side. Taking the shot again gives the right layout. Every
+280 px image here was checked for text cut at the left edge.
+
+Not captured: the folded sections opened, dark theme and real (non-demo) data. Opening sections
+(`--act`) and dark theme need Orca's window hidden. Real data is never committed. The rows inside
+the sections (title, the whole reason on its own line, then the age) are checked in
+`plugin/src/panel.test.tsx`.

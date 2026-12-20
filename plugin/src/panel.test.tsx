@@ -152,13 +152,17 @@ test('open full page: a web address opens, a file is shown, nothing set says whe
     [{ kind: 'url', url: 'http://127.0.0.1:8765/' }, async (view, host) => {
       await view.press({ text: 'Open full page' })
       assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'http://127.0.0.1:8765/' }])
+      // The address is shown next to the button, so the person knows what opens.
+      assert.ok(view.find({ text: 'http://127.0.0.1:8765/' }), dump(view))
     }],
     [{ kind: 'file', path: 'C:\\demo\\out\\index.html' }, async (view) => {
-      assert.ok(view.find({ text: 'C:\\demo\\out\\index.html' }), dump(view))
+      assert.ok(dump(view).includes('{"type":"Code","props":{"block":true},"children":["C:\\\\demo\\\\out\\\\index.html"]}'), dump(view))
       assert.equal(view.find({ text: 'Open full page' }), null)
     }],
     [{ kind: 'none' }, async (view) => {
-      assert.ok(dump(view).includes('Full page is not set up. Set \\"Full page\\" in Settings'), dump(view))
+      // Plain readable text (not grey small print) with both ways to set it up.
+      assert.ok(dump(view).includes('{"type":"Text","props":{"size":"sm"},"children":["Full page: not set up. Set \\"Full page\\" in Settings'), dump(view))
+      assert.ok(dump(view).includes('http://127.0.0.1:8765/') && dump(view).includes('out/index.html'), dump(view))
     }]
   ]
   for (const [page, check] of cases) {
@@ -179,5 +183,140 @@ test('a wrong monitor folder names the setting to fix', async () => {
   await view.settled()
   assert.ok(dump(view).includes('monitor.py was not found. Set \\"orca-bot-monitor folder\\"'), dump(view))
   assert.ok(view.find({ text: 'monitor.py not found in C:\\nowhere' }), dump(view))
+  await view.unmount()
+})
+
+// ---- Review round 1 ----
+
+const real: InboxResult = { ...ok, demo: false }
+
+test('demo data says so on the first line of the answer box, in a neutral box', async () => {
+  for (const [locale, marker] of [['en-US', 'Demo data'], ['zh-TW', '示範資料']] as const) {
+    const host = mockHost({ settings: { language: 'auto' }, requests: { 'inbox.get': () => ok } })
+    const view = await mount(panel, { host, locale })
+    await view.settled()
+    const tree = dump(view)
+    const box = tree.indexOf('"type":"Box"')
+    assert.ok(tree.indexOf(`"children":["${marker}"]`) > box, tree)
+    assert.ok(tree.indexOf(`"children":["${marker}"]`) < tree.indexOf('"type":"Heading"'), 'marker before the answer')
+    assert.ok(tree.includes('"border":true,"background":"muted"'), tree)
+    assert.ok(!tree.includes('danger'), 'demo is never red')
+    assert.ok(!tree.includes('"tone":"warning"'), 'demo is never yellow')
+    await view.unmount()
+  }
+  const host = mockHost({ settings: { language: 'en' }, requests: { 'inbox.get': () => real } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  assert.ok(!dump(view).includes('Demo data'), dump(view))
+  assert.ok(dump(view).includes('"border":"danger","background":"danger"'), dump(view))
+  assert.ok(dump(view).includes('"border":"danger","radius":"md","padding":"sm","background":"card"'), 'the first real card is red')
+  await view.unmount()
+})
+
+test('rows show the whole reason on its own line, without a repeated kind label', async () => {
+  const inbox = structuredClone(demoInbox)
+  const long = 'A long demo reason that would never fit on one line in a 280 px sidebar, so it must wrap rather than be cut'
+  inbox.text.en.attention![0].reason = long
+  inbox.text.en.attention![0].kind_label = 'Stalled'
+  inbox.text.en.attention![1].kind_label = 'Planned, not started'
+  const host = mockHost({ settings: { language: 'en' }, requests: { 'inbox.get': () => ({ ...ok, inbox }) } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  const tree = dump(view)
+  // A row is a ListItem with Text children, not title/description props a sidebar truncates.
+  assert.ok(tree.includes(`{"type":"Text","props":{"size":"sm"},"children":["${long}"]}`), tree)
+  assert.ok(!/"type":"ListItem","props":\{[^}]*"(title|description)"/.test(tree), tree)
+  // "Planned, not started" repeats "Planned 2.9 days ago…": only the age stays.
+  assert.ok(!tree.includes('Planned, not started'), tree)
+  assert.ok(tree.includes('Stalled · 4.1 days ago'), tree)
+  await view.unmount()
+})
+
+test('the age is shown once on a card whose reason already says it', async () => {
+  const host = mockHost({ settings: { language: 'en' }, requests: { 'inbox.get': () => ok } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  const tree = dump(view)
+  // The first card's reason says "6.0 days ago": no separate "6.0 days ago" badge.
+  assert.ok(!tree.includes('"children":["6.0 days ago"]'), tree)
+  // Other cards keep their age.
+  assert.ok(tree.includes('"children":["40.8 h ago"]'), tree)
+  await view.unmount()
+})
+
+test('the copy note is said once, above the cards, and each action says where to run it', async () => {
+  for (const [locale, note, line] of [
+    ['en-US', 'Orca cannot copy with a click', 'Nudge: select and run in a terminal'],
+    ['zh-TW', 'Orca 不支援一鍵複製', '催一下：選取後在終端機執行']
+  ] as const) {
+    const host = mockHost({ settings: { language: 'auto' }, requests: { 'inbox.get': () => ok } })
+    const view = await mount(panel, { host, locale })
+    await view.settled()
+    const tree = dump(view)
+    assert.equal(tree.split(note).length - 1, 1, tree)
+    assert.ok(tree.indexOf(note) < tree.indexOf('orca bot item show 153'), 'note before the first card')
+    assert.ok(tree.includes(line), tree)
+    if (locale === 'zh-TW') assert.ok(!/panel/i.test(tree.slice(tree.indexOf('"type":"Heading"'))), 'no English "panel" in zh text')
+    await view.unmount()
+  }
+})
+
+test('a card link that is not http(s) is never opened', async () => {
+  const inbox = structuredClone(demoInbox)
+  inbox.cards[0].link = 'javascript:alert(1)'
+  const host = mockHost({ settings: { language: 'en' }, requests: { 'inbox.get': () => ({ ...ok, inbox }) } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  assert.equal(view.find({ text: 'Nudge: open link' }), null)
+  assert.ok(view.find({ text: 'orca bot item show 153' }), dump(view))
+  assert.deepEqual(host.callsOf('shell.openExternal'), [])
+  await view.unmount()
+})
+
+test('a card without its text is skipped, not a crash', async () => {
+  const inbox = structuredClone(demoInbox)
+  inbox.text.en.cards = inbox.text.en.cards.slice(0, 1)
+  const host = mockHost({ settings: { language: 'en' }, requests: { 'inbox.get': () => ({ ...ok, inbox }) } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  assert.deepEqual(view.errors, [])
+  assert.ok(view.find({ text: 'orca bot item show 153' }), dump(view))
+  assert.equal(view.find({ text: 'orca bot item show 154' }), null)
+  await view.unmount()
+})
+
+test('error details are labelled as the raw message', async () => {
+  const host = mockHost({
+    settings: { language: 'zh-TW' },
+    requests: { 'inbox.get': () => ({ ok: false, error: 'Python was not found; run without arguments to install from the Microsoft Store', fetchedAt: 0 }) }
+  })
+  const view = await mount(panel, { host })
+  await view.settled()
+  const tree = dump(view)
+  assert.ok(tree.includes('monitor 回報的原始訊息'), tree)
+  assert.ok(tree.includes('找不到 Python'), tree)
+  await view.unmount()
+})
+
+test('loading: the 10 s note only for real data, and a warning when slow', async () => {
+  const shown = async (props: { l: 'en' | 'zh-TW'; demo: boolean | null; slow: number | null }) => {
+    const view = await mount({ default: () => panel.Loading(props) }, { host: mockHost() })
+    const tree = dump(view)
+    await view.unmount()
+    return tree
+  }
+  assert.ok((await shown({ l: 'en', demo: false, slow: null })).includes('Real data takes about 10 seconds.'))
+  assert.ok(!(await shown({ l: 'en', demo: true, slow: null })).includes('10 seconds'))
+  assert.ok(!(await shown({ l: 'en', demo: null, slow: null })).includes('10 seconds'))
+  const slow = await shown({ l: 'zh-TW', demo: false, slow: 25 })
+  assert.ok(slow.includes('{"type":"Text","props":{"size":"sm","tone":"warning"},"children":["比平常久（25 秒）。超過 90 秒會放棄。"]}'), slow)
+})
+
+test('the panel asks the worker whether the data is demo', async () => {
+  let modeAsked = 0
+  const host = mockHost({ requests: { 'inbox.get': () => real, 'inbox.mode': () => (modeAsked++, { demo: false }) } })
+  const view = await mount(panel, { host, locale: 'en-US' })
+  await view.settled()
+  assert.equal(modeAsked, 1)
   await view.unmount()
 })

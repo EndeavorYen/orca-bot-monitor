@@ -39,7 +39,7 @@
       {
         "key": "python",
         "title": "Python command",
-        "description": "Command that runs Python 3 (python, python3, py, or a full path).",
+        "description": "Command that runs Python 3: python, python3, py, or the full path to python.exe. .cmd and .bat files are not supported.",
         "type": "string",
         "default": "python"
       },
@@ -54,9 +54,9 @@
       {
         "key": "demo",
         "title": "Demo data",
-        "description": "Show the made-up demo inbox instead of reading Orca (monitor.py --demo).",
+        "description": "Show a made-up demo inbox instead of reading your bots (monitor.py --demo). Only for trying the plugin out.",
         "type": "boolean",
-        "default": true
+        "default": false
       },
       {
         "key": "fullPage",
@@ -69,7 +69,7 @@
       {
         "key": "refreshSeconds",
         "title": "Refresh every (seconds)",
-        "description": "How often the status bar count reads the monitor again.",
+        "description": "How often the status bar reads the monitor again.",
         "type": "integer",
         "default": 300,
         "minimum": 60,

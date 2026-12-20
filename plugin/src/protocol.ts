@@ -102,6 +102,8 @@ declare module 'orca' {
   interface PluginRequests {
     /** The inbox, from the worker's cache when it is younger than the TTL; `force` reads again. */
     'inbox.get': { input: { force?: boolean; lang?: Lang }; output: InboxResult }
+    /** Quick: whether the next read uses demo data (the loading state words itself by it). */
+    'inbox.mode': { output: { demo: boolean } }
   }
   interface PluginPanelEvents {
     /** Posted to open panels after each read. */
