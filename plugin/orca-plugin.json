@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "bot-monitor-inbox",
-  "name": "Bot Monitor Inbox (spike)",
-  "version": "0.0.1",
-  "description": "Spike: the orca-bot-monitor inbox (what needs you) in a sidebar panel and the status bar. Data comes from `python monitor.py --json`.",
+  "name": "Bot Monitor Inbox",
+  "version": "0.1.0",
+  "description": "The orca-bot-monitor inbox in Orca: what needs you, oldest first, in a sidebar panel and the status bar. Data comes from `python monitor.py --json`.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -46,9 +46,10 @@
       {
         "key": "monitorDir",
         "title": "orca-bot-monitor folder",
-        "description": "Folder that holds monitor.py. Empty: the folder above this plugin (works for a dev-loaded checkout).",
+        "description": "Folder that holds monitor.py (your orca-bot-monitor checkout). Required when the plugin is installed from a catalog; empty means the folder above this plugin, which works for a dev-loaded checkout.",
         "type": "string",
-        "default": ""
+        "default": "",
+        "placeholder": "C:\\path\\to\\orca-bot-monitor"
       },
       {
         "key": "demo",
@@ -56,6 +57,14 @@
         "description": "Show the made-up demo inbox instead of reading Orca (monitor.py --demo).",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "fullPage",
+        "title": "Full page",
+        "description": "Where \"Open full page\" goes: the address python monitor.py --serve prints (for example http://127.0.0.1:8765/), or the path of the HTML file python monitor.py writes (out/index.html). Empty: not set up.",
+        "type": "string",
+        "default": "",
+        "placeholder": "http://127.0.0.1:8765/"
       },
       {
         "key": "refreshSeconds",
@@ -71,8 +80,16 @@
         "title": "Language",
         "type": "string",
         "default": "auto",
-        "enum": ["auto", "en", "zh-TW"],
-        "enumLabels": ["Follow Orca", "English", "繁體中文"]
+        "enum": [
+          "auto",
+          "en",
+          "zh-TW"
+        ],
+        "enumLabels": [
+          "Follow Orca",
+          "English",
+          "繁體中文"
+        ]
       }
     ]
   },

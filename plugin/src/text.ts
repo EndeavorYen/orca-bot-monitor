@@ -24,6 +24,11 @@ export const UI = {
     retry: 'Try again',
     details: 'Details',
     statusError: 'Monitor error',
+    fullPage: 'Open full page',
+    fullPageHint: 'Opens the monitor page in your browser',
+    fullPageFile: 'Full page: open this file in your browser (Orca can only open web links):',
+    fullPageNone: 'Full page is not set up. Set "Full page" in {path} to the address python monitor.py --serve prints, or to the path of out/index.html.',
+    spinning: 'Busy, no progress ({n})',
     statusTip: 'Click to refresh.',
     oldest: 'oldest waited {age}',
     first: 'first: {work}',
@@ -51,6 +56,11 @@ export const UI = {
     retry: '再試一次',
     details: '詳細',
     statusError: 'Monitor 錯誤',
+    fullPage: '打開完整頁面',
+    fullPageHint: '在瀏覽器打開 monitor 頁面',
+    fullPageFile: '完整頁面：請在瀏覽器打開這個檔案（Orca 只能打開網頁連結）：',
+    fullPageNone: '還沒設定完整頁面。請到 {path} 把「Full page」設成 python monitor.py --serve 顯示的網址，或 out/index.html 的路徑。',
+    spinning: '很忙、沒進度（{n}）',
     statusTip: '點一下重新整理。',
     oldest: '最久等了 {age}',
     first: '第一件：{work}',
@@ -79,7 +89,7 @@ export function langFor(setting: unknown, locale: string): Lang {
 /** What a failure most likely means, from the error text monitor.py or Node gave. */
 export function errorKind(error: string): ErrorKind {
   if (/spawn .*ENOENT|is not recognized|command not found/i.test(error)) return 'python'
-  if (/can't open file|monitor\.py.*(No such file|Errno 2)/i.test(error)) return 'monitor'
+  if (/can't open file|monitor\.py not found|monitor\.py.*(No such file|Errno 2)/i.test(error)) return 'monitor'
   if (/ETIMEDOUT|timed out|SIGTERM|killed/i.test(error)) return 'timeout'
   if (/WinError 2|No such file|did not print JSON|orca/i.test(error)) return 'orca'
   return 'other'

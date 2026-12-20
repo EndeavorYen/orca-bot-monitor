@@ -30,3 +30,20 @@ whether anything needs you, and which item comes first?
 - "Keep an eye on (N)", "Done today (N)" and "Team" appear only as counts in the answer's second line. `monitor.py --json` does not carry those lists yet.
 - There is no link to the full page: the plugin does not know where the HTML page or the `--serve` address is.
 - One-click copy: components panels have no clipboard API.
+
+## v0.1: sections, full page, monitor folder
+
+Captured in Orca with demo data. Each image shows the default sidebar width (349 px) or the narrow width (280 px).
+
+| State | Images |
+| --- | --- |
+| Inbox, cards first, folded sections below | `v0.1-inbox-en-349.png`, `v0.1-inbox-zh-tw-280.png` |
+| Keep an eye on / Done today / Team folded, and "Open full page" for a `--serve` address | `v0.1-sections-fullpage-url-zh-tw-349.png` |
+| Full page set to a file path (shown to open by hand; Orca only opens web links) | `v0.1-sections-fullpage-file-en-349.png`, `v0.1-fullpage-file-zh-tw-280.png` |
+| Full page not set up | `v0.1-fullpage-not-set-en-280.png` |
+| Nothing needs you, sections still there | `v0.1-empty-sections-en-280.png`, `v0.1-empty-sections-zh-tw-280.png` |
+| Wrong monitor folder | `v0.1-error-monitor-folder-en-280.png`, `v0.1-error-monitor-folder-zh-tw-280.png` |
+| Status bar | `v0.1-statusbar-en.png`, `v0.1-statusbar-zh-tw.png` |
+
+The sections are shown folded: opening one with `plugin shot --act` needs Orca's window hidden.
+Their contents (5 + 2 + 8 rows for the demo data) are checked by `src/panel.test.tsx`.

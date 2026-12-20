@@ -60,6 +60,29 @@ class InboxJson(unittest.TestCase):
             self.assertIsInstance(c["since"], int)
             self.assertRegex(c["command"] or "", r"^orca bot item show \d+$")
 
+    def test_sections_match_the_page(self):
+        model = analyze(load_demo(), cfg())
+        view = inbox_view(model)
+        self.assertIsNone(view["spinning"])  # extension point until the page shows spinning bots
+        for lang in LANGS:
+            page = inbox(render_page(model, lang=lang))
+            text = view["text"][lang]
+            for key in ("attention", "done"):
+                self.assertIn(f'<summary>{text["sections"][key]}</summary>', page)
+            self.assertIn(f'<summary>{text["sections"]["team"]}</summary>', page)
+            fold = lambda key: page[page.index(f'id="sec-{key}"'):].split("</details>")[0]
+            rows = re.findall(r'<li><span class="t"><b>([^<]*)</b> · (.*?)(?:<small>|</span>)', fold("attention"))
+            self.assertEqual([(c["bot"], t["ref"] + (" · " + t["title"] if t["title"] else ""))
+                              for c, t in zip(view["attention"], text["attention"])], rows)
+            done = re.findall(r'<li><span class="t"><b>([^<]*)</b> · (.*?)</span>', fold("done"))
+            self.assertEqual([(c["bot"], t["ref"] + (" · " + t["title"] if t["title"] else ""))
+                              for c, t in zip(view["done_today"], text["done_today"])], done)
+            names = re.findall(r'<span class="nm"><b>([^<]*)</b> <span class="st st-([a-z]+)">([^<]*)</span>', fold("team"))
+            self.assertEqual([(b["name"], b["state"], t["state_label"]) for b, t in zip(view["team"], text["team"])], names)
+            for key in ("attention", "done_today", "team"):
+                self.assertEqual(len(view[key]), len(text[key]), key)
+        self.assertEqual((len(view["attention"]), len(view["done_today"]), len(view["team"])), (5, 2, 8))
+
     def test_nothing_needs_you(self):
         view = inbox_view(analyze(snap([]), cfg()))
         self.assertEqual(view["count"], 0)

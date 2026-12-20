@@ -11,3 +11,11 @@ declare module 'node:child_process' {
 declare module 'node:url' {
   export function fileURLToPath(url: string | URL): string
 }
+
+declare module 'node:fs' {
+  export function existsSync(path: string): boolean
+}
+
+declare module 'node:path' {
+  export function join(...parts: string[]): string
+}

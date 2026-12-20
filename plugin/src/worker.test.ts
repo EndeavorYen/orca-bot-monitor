@@ -55,6 +55,7 @@ test('statusFor: zero is calm', () => {
   const r: InboxResult = {
     ok: true,
     demo: false,
+    page: { kind: 'none' },
     fetchedAt: 0,
     inbox: {
       schema: 1, now: 0, count: 0, watch: 0, redacted: false, cards: [],
@@ -71,6 +72,7 @@ test('statusFor: a fresh wait is a warning, not red', () => {
   const r: InboxResult = {
     ok: true,
     demo: false,
+    page: { kind: 'none' },
     fetchedAt: 0,
     inbox: {
       schema: 1, now: 12 * H, count: 1, watch: 0, redacted: false, cards: [card],
@@ -80,4 +82,34 @@ test('statusFor: a fresh wait is a warning, not red', () => {
   const s = main.statusFor(r, 'en')
   assert.equal(s.text, '1 · 2 h')
   assert.equal(s.tone, 'warning')
+})
+
+test('a wrong monitor folder is a clear error, without running python', async () => {
+  const host = mockHost({ settings: { monitorDir: 'C:\\definitely\\not\\here', language: 'en' } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('inbox.get', { force: true })) as InboxResult
+  assert.equal(r.ok, false)
+  if (r.ok) return
+  assert.match(r.error, /^monitor\.py not found in C:\\definitely\\not\\here$/)
+  const updates = host.callsOf('statusBar.update') as { tooltip: string }[]
+  assert.match(updates[updates.length - 1].tooltip, /monitor\.py was not found/)
+  await worker.deactivate()
+})
+
+test('the full page setting is passed to the panel', async () => {
+  const host = mockHost({ settings: { demo: true, fullPage: ' http://127.0.0.1:8765/ ' } })
+  const worker = await mountWorker(main, { host })
+  const r = (await worker.request('inbox.get', { force: true })) as InboxResult
+  assert.deepEqual(r.page, { kind: 'url', url: 'http://127.0.0.1:8765/' })
+  if (r.ok) assert.equal(r.inbox.team?.length, 8)
+  await worker.deactivate()
+})
+
+test('parsePage', () => {
+  assert.deepEqual(main.parsePage(''), { kind: 'none' })
+  assert.deepEqual(main.parsePage(undefined), { kind: 'none' })
+  assert.deepEqual(main.parsePage('https://example.com/x'), { kind: 'url', url: 'https://example.com/x' })
+  assert.deepEqual(main.parsePage('C:\\demo\\out\\index.html'), { kind: 'file', path: 'C:\\demo\\out\\index.html' })
+  assert.deepEqual(main.parsePage('file:///C:/demo/out/index.html'), { kind: 'file', path: 'C:/demo/out/index.html' })
+  assert.deepEqual(main.parsePage('file:///srv/demo/out/index%20a.html'), { kind: 'file', path: '/srv/demo/out/index a.html' })
 })

@@ -2,9 +2,11 @@
 // the status bar count current and answers the panel. It reimplements no rule: it only picks a
 // language out of what monitor.py printed.
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { Inbox, InboxResult, Lang } from './protocol'
+import type { FullPage, Inbox, InboxResult, Lang } from './protocol'
 import { errorHint, fill, shortWait, UI } from './text'
 
 /** A panel read within this many ms reuses the last answer (monitor.py --serve uses 30 s). */
@@ -20,7 +22,20 @@ export function defaultMonitorDir(): string {
   return fileURLToPath(new URL('../../', import.meta.url))
 }
 
+/** The "Full page" setting: an http(s) address, a file path (file:// allowed), or nothing. */
+export function parsePage(value: unknown): FullPage {
+  const v = typeof value === 'string' ? value.trim() : ''
+  if (!v) return { kind: 'none' }
+  if (/^https?:\/\//i.test(v)) return { kind: 'url', url: v }
+  const path = v.replace(/^file:\/\/\/?/i, (m) => (/^[A-Za-z]:/.test(v.slice(m.length)) ? '' : '/'))
+  return { kind: 'file', path: decodeURIComponent(path) }
+}
+
 export function runMonitor(python: string, dir: string, demo: boolean): Promise<InboxResult> {
+  // Say plainly when the folder is wrong, instead of Python's "can't open file".
+  if (!existsSync(join(dir, 'monitor.py'))) {
+    return Promise.resolve({ ok: false, error: `monitor.py not found in ${dir}`, fetchedAt: Date.now() })
+  }
   const args = ['-X', 'utf8', 'monitor.py', '--json', ...(demo ? ['--demo'] : [])]
   return new Promise((resolve) => {
     execFile(
@@ -36,7 +51,7 @@ export function runMonitor(python: string, dir: string, demo: boolean): Promise<
           parsed = undefined
         }
         if (parsed?.ok && parsed.inbox && parsed.inbox.schema === 1) {
-          resolve({ ok: true, inbox: parsed.inbox, fetchedAt, demo })
+          resolve({ ok: true, inbox: parsed.inbox, fetchedAt, demo, page: { kind: 'none' } })
           return
         }
         const killed = Boolean(err && (err as { killed?: boolean }).killed)
@@ -101,7 +116,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const python = await setting('python', 'python')
       const dir = await setting('monitorDir', defaultMonitorDir())
       const demo = await setting('demo', true)
-      const result = await runMonitor(python, dir, demo)
+      const result = { ...(await runMonitor(python, dir, demo)), page: parsePage(await setting('fullPage', '')) }
       if (!result.ok) orca.log(`monitor.py failed: ${result.error}`)
       last = result
       const lang = pickLang(await setting('language', 'auto'), panelLang)

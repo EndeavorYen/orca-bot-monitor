@@ -7,10 +7,13 @@ import {
   Button,
   Callout,
   Code,
+  Collapsible,
   EmptyState,
   env,
   Heading,
   IconButton,
+  List,
+  ListItem,
   plugin,
   read,
   Row,
@@ -22,7 +25,7 @@ import {
   Text,
   type PanelContext
 } from 'orca'
-import type { InboxCard, InboxCardText, InboxResult, Lang } from './protocol'
+import type { FullPage, Inbox, InboxCard, InboxCardText, InboxResult, Lang, TeamState } from './protocol'
 import { clock, errorHint, fill, langFor, SETTINGS_PATH, UI } from './text'
 
 export { langFor } from './text'
@@ -110,6 +113,120 @@ function ActionCard({ card, text, first }: { card: InboxCard; text: InboxCardTex
   )
 }
 
+const STATE_ICON: Record<TeamState, 'bell' | 'warning' | 'play' | 'pause' | 'agent'> = {
+  act: 'bell',
+  warn: 'warning',
+  working: 'play',
+  waiting: 'pause',
+  idle: 'agent'
+}
+
+const work = (x: { ref: string; title: string }) => (x.title ? `${x.ref} · ${x.title}` : x.ref)
+const joinParts = (...parts: string[]) => parts.filter(Boolean).join(' · ')
+
+/** Keep an eye on, done today, team (and spinning once monitor.py has it), folded like the web inbox.
+ *  An older monitor.py without these lists shows none of them. */
+function Sections({ inbox }: { inbox: Inbox }) {
+  const l = read(lang)
+  const text = inbox.text[l]
+  const titles = text.sections
+  if (!titles) return null
+  const attention = inbox.attention ?? []
+  const done = inbox.done_today ?? []
+  const team = inbox.team ?? []
+  const spinning = Array.isArray(inbox.spinning) ? inbox.spinning : []
+  return (
+    <Stack gap="xs">
+      {spinning.length ? (
+        <Collapsible title={titles.spinning ?? fill(UI[l].spinning, { n: String(spinning.length) })}>
+          <List label={titles.spinning ?? UI[l].spinning}>
+            {spinning.map((row, i) => {
+              const tx = (text.spinning ?? [])[i]
+              return tx ? <ListItem icon="refresh" title={`${row.bot} · ${work(tx)}`} description={joinParts(tx.reason, tx.ago)} /> : null
+            })}
+          </List>
+        </Collapsible>
+      ) : null}
+      {attention.length ? (
+        <Collapsible title={titles.attention}>
+          <List label={titles.attention}>
+            {attention.map((row, i) => {
+              const tx = (text.attention ?? [])[i]
+              return tx ? (
+                <ListItem icon="warning" title={`${row.bot} · ${work(tx)}`} description={joinParts(tx.kind_label, tx.reason, tx.ago)} />
+              ) : null
+            })}
+          </List>
+        </Collapsible>
+      ) : null}
+      {done.length ? (
+        <Collapsible title={titles.done}>
+          <List label={titles.done}>
+            {done.map((row, i) => {
+              const tx = (text.done_today ?? [])[i]
+              return tx ? <ListItem icon="check" title={`${row.bot} · ${work(tx)}`} description={tx.ago} /> : null
+            })}
+          </List>
+        </Collapsible>
+      ) : null}
+      <Collapsible title={titles.team}>
+        {team.length ? (
+          <List label={titles.team}>
+            {team.map((row, i) => {
+              const tx = (text.team ?? [])[i]
+              return tx ? (
+                <ListItem
+                  icon={STATE_ICON[row.state] ?? 'agent'}
+                  title={`${row.name} · ${tx.state_label}`}
+                  description={joinParts(tx.paused_label, tx.doing, tx.counts, tx.ago)}
+                />
+              ) : null
+            })}
+          </List>
+        ) : (
+          <Text size="sm" muted>
+            {titles.team_empty}
+          </Text>
+        )}
+      </Collapsible>
+    </Stack>
+  )
+}
+
+/** "Open full page": a web address opens in the browser; a file path is shown to open by hand;
+ *  nothing configured says where to set it. */
+function FullPageAction({ page }: { page: FullPage | undefined }) {
+  const l = read(lang)
+  const t = UI[l]
+  if (page?.kind === 'url') {
+    const url = page.url
+    return (
+      <Row>
+        <Button icon="open-external" variant="outline" size="sm" tooltip={t.fullPageHint} onPress={() => shell.openExternal(url)}>
+          {t.fullPage}
+        </Button>
+      </Row>
+    )
+  }
+  if (page?.kind === 'file') {
+    return (
+      <Stack gap="xs">
+        <Text size="xs" muted>
+          {t.fullPageFile}
+        </Text>
+        <Text size="xs" weight="medium">
+          {page.path}
+        </Text>
+      </Stack>
+    )
+  }
+  return (
+    <Text size="xs" muted>
+      {fill(t.fullPageNone, { path: SETTINGS_PATH[l] })}
+    </Text>
+  )
+}
+
 function Footer({ r }: { r: InboxResult | null }) {
   const t = UI[read(lang)]
   const loading = read(busy)
@@ -168,7 +285,7 @@ export default function Panel() {
           <Text size="xs" muted>
             {t.details}
           </Text>
-          <Code block>{r.error}</Code>
+          <Text size="xs">{r.error}</Text>
         </Stack>
       </Stack>
     )
@@ -178,6 +295,8 @@ export default function Panel() {
     return (
       <Stack gap="md">
         <EmptyState icon="check" title={text.answer} description={text.sub} />
+        <Sections inbox={r.inbox} />
+        <FullPageAction page={r.page} />
         <Footer r={r} />
       </Stack>
     )
@@ -198,6 +317,8 @@ export default function Panel() {
           {t.copyHint}
         </Text>
       ) : null}
+      <Sections inbox={r.inbox} />
+      <FullPageAction page={r.page} />
       <Footer r={r} />
     </Stack>
   )
