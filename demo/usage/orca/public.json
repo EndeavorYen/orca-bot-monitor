@@ -1,0 +1,63 @@
+{
+  "_comment": "Synthetic. Shapes of the public Orca CLI output the usage reader needs: `bot list` / `bot item list --json` (dispatch links with epoch-ms windows) and `orchestration worker-list --json --full` / `worker-show --json --full` (worktree of a dispatch). Every id, name, path and time is made up.",
+  "now": 1930435200000,
+  "bots": [
+    {"id": "b-fx1", "name": "Atlas"},
+    {"id": "b-fx2", "name": "Juno"},
+    {"id": "b-fx3", "name": "Orion"}
+  ],
+  "items": {
+    "b-fx1": [
+      {"uid": "fx-item-1", "number": 1, "title": "Fixture task one", "status": "done",
+       "links": [
+         {"kind": "dispatch", "ref": "ctx_fxa1", "latest": null, "title": "worker", "state": "completed", "agent": "claude", "host": null,
+          "startedAt": 1930384800000, "settledAt": 1930388400000, "report": null, "reason": null, "pr": null}
+       ]}
+    ],
+    "b-fx2": [
+      {"uid": "fx-item-2", "number": 2, "title": "Fixture task two", "status": "done",
+       "links": [
+         {"kind": "dispatch", "ref": "ctx_fxb1", "latest": null, "title": "worker", "state": "completed", "agent": "claude", "host": null,
+          "startedAt": 1930392000000, "settledAt": 1930393800000, "report": null, "reason": null, "pr": null},
+         {"kind": "dispatch", "ref": "ctx_fxm1", "latest": null, "title": "worker", "state": "missing", "agent": null, "host": null,
+          "startedAt": null, "settledAt": null, "report": null, "reason": null, "pr": null}
+       ]},
+      {"uid": "fx-item-3", "number": 3, "title": "Fixture task three", "status": "in_progress",
+       "links": [
+         {"kind": "dispatch", "ref": "ctx_fxb2", "latest": null, "title": "worker", "state": "completed", "agent": "claude", "host": null,
+          "startedAt": 1930395600000, "settledAt": 1930397400000, "report": null, "reason": null, "pr": null},
+         {"kind": "dispatch", "ref": "ctx_fxb3", "latest": null, "title": "worker", "state": "completed", "agent": "claude", "host": null,
+          "startedAt": 1930399200000, "settledAt": 1930401000000, "report": null, "reason": null, "pr": null}
+       ]}
+    ],
+    "b-fx3": [
+      {"uid": "fx-item-4", "number": 4, "title": "Fixture task four", "status": "in_progress",
+       "links": [
+         {"kind": "dispatch", "ref": "ctx_fxc1", "latest": null, "title": "worker", "state": "completed", "agent": "codex", "host": null,
+          "startedAt": 1930402800000, "settledAt": 1930406400000, "report": null, "reason": null, "pr": null},
+         {"kind": "dispatch", "ref": "ctx_fxc2", "latest": null, "title": "worker", "state": "working", "agent": "codex", "host": null,
+          "startedAt": 1930408200000, "settledAt": null, "report": null, "reason": null, "pr": null}
+       ]}
+    ]
+  },
+  "worker_list": {
+    "workers": [
+      {"dispatchId": "ctx_fxa1", "workerState": "exited", "dispatchStatus": "completed", "terminalState": "released",
+       "resource": {"worktreeId": "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-alpha", "originDispatchId": "ctx_fxa1", "ownerDispatchId": "ctx_fxa1"}},
+      {"dispatchId": "ctx_fxb1", "workerState": "exited", "dispatchStatus": "completed", "terminalState": "retained",
+       "resource": {"worktreeId": "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "originDispatchId": "ctx_fxb1", "ownerDispatchId": "ctx_fxb3"}},
+      {"dispatchId": "ctx_fxb2", "workerState": "exited", "dispatchStatus": "completed", "terminalState": "retained",
+       "resource": {"worktreeId": "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta", "originDispatchId": "ctx_fxb1", "ownerDispatchId": "ctx_fxb3"}}
+    ],
+    "scope": {"source": "all"},
+    "page": {"limit": 100, "total": 3, "hasMore": false, "nextCursor": null}
+  },
+  "worker_show": {
+    "ctx_fxb3": {"dispatch": {"id": "ctx_fxb3", "dispatchedAt": "2031-03-04 14:00:00", "completedAt": "2031-03-04 14:30:00"},
+                 "worker": {"dispatchId": "ctx_fxb3", "worktreeId": "fxrepo01-0000-4000-8000-000000000001::/srv/fx/wt-beta"}},
+    "ctx_fxc1": {"dispatch": {"id": "ctx_fxc1", "dispatchedAt": "2031-03-04 15:00:00", "completedAt": "2031-03-04 16:00:00"},
+                 "worker": {"dispatchId": "ctx_fxc1", "worktreeId": "fxrepo02-0000-4000-8000-000000000002::/srv/fx/wt-gamma"}},
+    "ctx_fxc2": {"dispatch": {"id": "ctx_fxc2", "dispatchedAt": "2031-03-04 16:30:00", "completedAt": null},
+                 "worker": {"dispatchId": "ctx_fxc2", "worktreeId": "fxrepo02-0000-4000-8000-000000000002::/srv/fx/wt-gamma"}}
+  }
+}

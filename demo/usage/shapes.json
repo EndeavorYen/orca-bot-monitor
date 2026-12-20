@@ -1,0 +1,67 @@
+{
+  "_comment": "The data shapes the usage reader relies on (design: docs/design/manager-view.md section 2.2). tests/test_usage_fixture.py checks the synthetic fixture against this file, and scripts/usage_shape_check.py checks the real files on a machine (read-only, prints only field names and counts). Dotted paths; 'required' must be present on every row of that kind, 'optional' may be missing.",
+  "claude": {
+    "files": "<projects dir>/<project>/<session id>.jsonl",
+    "subagent_files": "<projects dir>/<project>/<parent session id>/subagents/agent-<id>.jsonl",
+    "row_kind": "type == 'assistant'",
+    "required": [
+      "type", "timestamp", "sessionId", "cwd",
+      "message.id", "message.model",
+      "message.usage.input_tokens", "message.usage.output_tokens",
+      "message.usage.cache_read_input_tokens", "message.usage.cache_creation_input_tokens"
+    ],
+    "optional": [
+      "requestId", "isSidechain", "agentId",
+      "message.usage.cache_creation.ephemeral_5m_input_tokens",
+      "message.usage.cache_creation.ephemeral_1h_input_tokens",
+      "message.usage.service_tier", "message.usage.speed"
+    ],
+    "dedupe_key": ["message.id", "requestId"],
+    "timestamp": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+  },
+  "codex": {
+    "files": "<codex home>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<session id>.jsonl",
+    "note": "The first session_meta row names the file's session. A forked session (session_meta.payload.forked_from_id) repeats the parent's rows, including later session_meta rows and token_count rows with their original timestamps. Usage per event is the change in total_token_usage, which equals last_token_usage; a repeated identical total is not new usage. input_tokens includes cached_input_tokens.",
+    "session_meta": {"row_kind": "type == 'session_meta'", "required": ["timestamp", "payload.id", "payload.cwd"]},
+    "turn_context": {"row_kind": "type == 'turn_context'", "required": ["timestamp", "payload.model"], "optional": ["payload.cwd"]},
+    "token_count": {
+      "row_kind": "type == 'event_msg' and payload.type == 'token_count'",
+      "required": [
+        "timestamp",
+        "payload.info.total_token_usage.input_tokens", "payload.info.total_token_usage.cached_input_tokens",
+        "payload.info.total_token_usage.output_tokens", "payload.info.total_token_usage.reasoning_output_tokens",
+        "payload.info.total_token_usage.total_tokens",
+        "payload.info.last_token_usage.input_tokens", "payload.info.last_token_usage.cached_input_tokens",
+        "payload.info.last_token_usage.output_tokens", "payload.info.last_token_usage.reasoning_output_tokens",
+        "payload.info.last_token_usage.total_tokens"
+      ],
+      "optional": ["payload.info.total_token_usage.cache_write_input_tokens", "payload.info.last_token_usage.cache_write_input_tokens"]
+    },
+    "timestamp": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+  },
+  "orca_public": {
+    "dispatch_link": {"row_kind": "bot item list --json: items[].links[] with kind == 'dispatch'",
+                      "required": ["kind", "ref", "state", "startedAt", "settledAt"], "optional": ["agent"],
+                      "note": "startedAt is epoch ms, or null when state == 'missing' (the dispatch has no window and cannot be attributed)"},
+    "worker_list_row": {"row_kind": "orchestration worker-list --json --full: result.workers[]",
+                        "required": ["dispatchId"], "optional": ["resource.worktreeId"],
+                        "page_required": ["page.limit", "page.total", "page.hasMore", "page.nextCursor"],
+                        "page_note": "result.page; pass page.nextCursor as --cursor for the next page (null on the last page)"},
+    "worker_show": {"row_kind": "orchestration worker-show --json --full: result",
+                    "required": ["dispatch.id", "dispatch.dispatchedAt", "dispatch.completedAt"], "optional": ["worker.worktreeId"]},
+    "worktree_id": "^[^:]+::.+$",
+    "time_ms": "epoch milliseconds (int)",
+    "time_text": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"
+  },
+  "orca_internal": {
+    "orchestration.db": {
+      "dispatch_contexts": ["id", "dispatched_at", "completed_at", "assignee_orca_session_id"],
+      "worker_dispatches": ["dispatch_id", "worktree_id"]
+    },
+    "bot-work.sqlite": {"bot_work": ["bot_id", "dispatch_id", "closed_at"]},
+    "bot-items.sqlite": {"item_links": ["item_uid", "kind", "ref"]},
+    "agent-session-domain.db": {"agent_session_records": ["session_id", "record_json"]},
+    "record_json": {"chain": "providerHandleChain", "claude_handle": ["handle.provider", "handle.sessionId"], "native_handle": ["handle.agent", "handle.nativeId"]},
+    "time_text": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"
+  }
+}
