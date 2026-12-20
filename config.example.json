@@ -14,7 +14,11 @@
     "long_wait_hours": 72,
     "failed_run_window_hours": 24,
     "decided_idle_hours": 48,
-    "mutual_wait_hours": 24
+    "mutual_wait_hours": 24,
+    "spin_runs": 3,
+    "spin_failures": 3,
+    "spin_attempts": 4,
+    "spin_window_hours": 24
   },
   "bot_aliases": {"Lyra": ["LY"]},
   "humans": [],

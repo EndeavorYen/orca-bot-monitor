@@ -16,7 +16,7 @@ stand-ins before anything reaches the renderer, so the HTML cannot leak them.
 import datetime
 from collections import Counter
 
-from . import rules
+from . import history, rules
 from .i18n import strings
 
 HOUR_MS = 3600 * 1000
@@ -159,6 +159,10 @@ def analyze(snap, cfg, redact=False):
         items = snap["items"].get(bot["id"]) or []
         all_items[bot["id"]] = sorted(items, key=lambda i: (i.get("createdAt") or 0, i.get("number") or 0))
     bots = [_analyze_bot(bot, all_items[bot["id"]], snap, ctx) for bot in snap["bots"]]
+    # History, direction and spinning (not rendered yet). Runs after every bot
+    # is analyzed so the redaction numbering stays exactly as before.
+    for b, bot in zip(bots, snap["bots"]):
+        b.update(history.bot_extras(bot, all_items[bot["id"]], snap, ctx))
 
     mutual = _mutual_waits(bots, snap, all_items, ctx)
     for b in bots:

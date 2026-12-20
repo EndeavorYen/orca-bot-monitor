@@ -7,6 +7,7 @@ git-ignored so real bot names never enter the repository.
 import copy
 import json
 import os
+import sys
 
 DEFAULTS = {
     # null uses the language default ("Bot team monitor").
@@ -30,6 +31,14 @@ DEFAULTS = {
         "decided_idle_hours": 48,
         # A waits on bot B this long and B has no matching item -> mutual wait.
         "mutual_wait_hours": 24,
+        # Idle spinning (model only for now). S1: this many real agent wake-ups
+        # in spin_window_hours with no item activity. S2: this many failed runs
+        # in a row for one automation. S3: this many finished workers on one
+        # item (no PR) in 2 x spin_window_hours since its last status change.
+        "spin_runs": 3,
+        "spin_failures": 3,
+        "spin_attempts": 4,
+        "spin_window_hours": 24,
     },
     # Other names a bot goes by in wait notes, e.g. {"Juno Writer": ["Juno"]}.
     "bot_aliases": {},
@@ -73,7 +82,48 @@ def load_config(path=None):
         if not os.path.exists(path):
             return copy.deepcopy(DEFAULTS)
     with open(path, encoding="utf-8") as fh:
-        return _merge(DEFAULTS, json.load(fh))
+        cfg = _merge(DEFAULTS, json.load(fh))
+    validate_thresholds(cfg)
+    return cfg
+
+
+# Spinning thresholds are counts and hours used as list sizes and windows:
+# whole numbers, at least 1.
+SPIN_KEYS = ("spin_runs", "spin_failures", "spin_attempts", "spin_window_hours")
+
+
+def _whole(value):
+    """int >= 1 for a number (floats are truncated, below 1 is raised to 1),
+    None for anything else (strings, booleans, null)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return None
+    try:
+        return max(1, int(value))
+    except (OverflowError, ValueError):
+        return None
+
+
+def threshold(th, key):
+    """A spinning threshold, never invalid: bad values give the default."""
+    good = _whole((th or {}).get(key))
+    return DEFAULTS["thresholds"][key] if good is None else good
+
+
+def validate_thresholds(cfg, warn=None):
+    """Clamp the spinning thresholds in place; bad values fall back to the
+    default with a warning instead of crashing later."""
+    warn = warn or (lambda msg: print(msg, file=sys.stderr))
+    th = cfg.setdefault("thresholds", {})
+    for key in SPIN_KEYS:
+        value = th.get(key)
+        fixed = threshold(th, key)
+        if value != fixed or isinstance(value, bool):
+            if _whole(value) is None:
+                warn(f"warning: thresholds.{key} must be a whole number >= 1; using {fixed}")
+            else:
+                warn(f"warning: thresholds.{key} set to {fixed}")
+            th[key] = fixed
+    return cfg
 
 
 def orca_command(cfg):
