@@ -442,7 +442,7 @@ class LinkTimeTests(SpendCase):
         m, week = self.scenario(PR)
         self.assertEqual(labels(m, "7d", "busy_no_progress"), [])
         self.assertEqual(week["buckets"]["progress_unknown"]["total_tokens"], 60000)
-        self.assertEqual(checked(m, "7d", "busy_no_progress"), [])      # a hand-made snapshot claims no link times
+        self.assertEqual([c["reason"] for c in checked(m, "7d", "busy_no_progress")], ["link_time_unknown"])  # strict by default
         # What the collector's snapshot says: its events date links, and none dates this one.
         snap, recs, wins = busy_scenario()
         snap["link_times_from_events"] = True

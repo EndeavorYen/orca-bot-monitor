@@ -15,6 +15,11 @@ path that is not a page (``/fr/``, ``/zh-TW//``): to the page ``/`` would pick.
 The server never writes the cookie: only a click on the switch does (see
 ``assets/lang.js``). Every language is rendered from the same cached read, so
 switching language never reads Orca again.
+
+``/<lang>/spend?period=7d|30d`` is the spend statement. It reads more than the
+inbox, so it builds on a thread of its own (``BackgroundCache``): a request
+for it never waits for the read, and neither does the inbox. Until the first
+build is done it answers with a "reading" page that asks again by itself.
 """
 import html
 import http.cookies
@@ -27,8 +32,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from .i18n import LANG_COOKIE, known_language
+from .i18n import LANG_COOKIE, known_language, spend_strings
 from .render import LIVE_STATE_SLOT
+from .statement import ALERT_SLOT as STATEMENT_ALERT_SLOT, HEAD_SLOT as STATEMENT_HEAD_SLOT
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -37,7 +43,7 @@ MIN_TTL = 5
 POLL_SECONDS = 10
 APP_ID = "orca-bot-monitor"
 # Paths a request can end in once the language prefix is taken off; anything else goes to the default page.
-ROUTES = ("/", "/index.html", "/data", "/favicon.ico", "/healthz")
+ROUTES = ("/", "/index.html", "/data", "/favicon.ico", "/healthz", "/spend")
 
 
 class PageCache:
@@ -123,13 +129,88 @@ class PageCache:
                 "error": self.error, "error_at": ms(self.error_at), "ttl": self.ttl}
 
 
+class BackgroundCache:
+    """A build that runs on its own thread, at most once per ``ttl`` seconds and one at a time.
+
+    ``get()`` never waits: it starts a build when one is due and returns at once. ``page_for``
+    renders the last good result (``render(data, lang, period)``), or None before the first one.
+    A failed build keeps the last good result and records the error, like ``PageCache``."""
+
+    def __init__(self, build, render, ttl=DEFAULT_TTL, clock=time.time, start=None):
+        self._build = build
+        self._render = render
+        self.ttl = ttl
+        self._clock = clock
+        self._start = start or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._lock = threading.Lock()
+        self._attempt_at = None
+        self._pages = {}
+        self.running = False
+        self.reads = 0
+        self.value = None
+        self.version = 0
+        self.error = None
+
+    def get(self):
+        with self._lock:
+            now = self._clock()
+            if not self.running and (self._attempt_at is None or now - self._attempt_at >= self.ttl):
+                self._attempt_at = now
+                self.running = True
+                self.reads += 1
+                self._start(self._run)
+            return {"version": self.version, "running": self.running, "error": self.error}
+
+    def _run(self):
+        try:
+            value = self._build()
+        except Exception as exc:  # keep the last good result, say why
+            with self._lock:
+                self.error = str(exc).strip() or exc.__class__.__name__
+                self.running = False
+            return
+        with self._lock:
+            self.value = value
+            self.version += 1
+            self._pages = {}
+            self.error = None
+            self.running = False
+
+    def page_for(self, lang, period):
+        """The page, or None before the first result. Renders outside the lock; an exception in
+        ``render`` reaches the caller (the handler answers with the error page, never a 500)."""
+        with self._lock:
+            if self.value is None:
+                return None
+            key = (self.version, lang, period)
+            page, value = self._pages.get(key), self.value
+        if page is not None:
+            return page
+        page = self._render(value, lang, period)
+        with self._lock:
+            if key[0] == self.version:
+                self._pages[key] = page
+        return page
+
+
+STATEMENT_RETRY = 60   # seconds: a statement page that shows an error asks again this often
+
+
+def statement_alert(page, lang):
+    """A served statement page whose newest build failed: the last good numbers, with a warning that
+    they may be old (like the inbox's live bar) and a reload that retries."""
+    t = spend_strings(lang)
+    return (page.replace(STATEMENT_HEAD_SLOT, f'<meta http-equiv="refresh" content="{STATEMENT_RETRY}">', 1)
+            .replace(STATEMENT_ALERT_SLOT, f'<p class="st-warn" role="alert">{html.escape(t["error_stale"])}</p>', 1))
+
+
 def page_with_state(page, state):
     """Put the cache state into the live status line of one served page."""
     slot = 'data-state="' + html.escape(json.dumps(state), quote=True) + '"'
     return page.replace(LIVE_STATE_SLOT, slot, 1)
 
 
-def make_handler(cache, waiting_page, port_ref):
+def make_handler(cache, waiting_page, port_ref, statement=None):
     def waiting_for(lang):
         return waiting_page(lang or "en") if callable(waiting_page) else waiting_page
 
@@ -200,6 +281,8 @@ def make_handler(cache, waiting_page, port_ref):
                     lang, path = code, rest
                 elif path in ("/", "/index.html"):
                     return self._to_default(asked, accept, chosen)
+                elif path == "/spend":  # keeps ?period=
+                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/spend" + (f"?{url.query}" if url.query else ""))
                 else:
                     lang = cache.language(asked, accept, chosen)
             if path in ("/", "/index.html"):
@@ -207,6 +290,22 @@ def make_handler(cache, waiting_page, port_ref):
                 page = cache.page_for(lang)
                 page = page if page is not None else waiting_for(lang)
                 return self._send(200, page_with_state(page, state), "text/html; charset=utf-8")
+            if path == "/spend":
+                if statement is None:
+                    return self._send(404, "not found", "text/plain; charset=utf-8")
+                cache_s, waiting_s = statement
+                state = cache_s.get()
+                period = query.get("period", [""])[0]
+                error = state["error"]
+                try:
+                    page = cache_s.page_for(lang or "en", period if period in ("7d", "30d") else "7d")
+                except Exception as exc:  # a page that cannot be drawn: say so, never a 500
+                    page, error = None, str(exc).strip() or exc.__class__.__name__
+                if page is None:
+                    page = waiting_s(lang or "en", error=error)
+                elif error:
+                    page = statement_alert(page, lang or "en")
+                return self._send(200, page, "text/html; charset=utf-8")
             if path == "/data":
                 state = cache.get()
                 have = query.get("have", [""])[0]
@@ -240,10 +339,11 @@ def _running_monitor(port):
         return False
 
 
-def make_server(cache, waiting_page, port=DEFAULT_PORT):
-    """Bind to 127.0.0.1:``port`` (``0`` picks a free port). Raises OSError when the port is taken."""
+def make_server(cache, waiting_page, port=DEFAULT_PORT, statement=None):
+    """Bind to 127.0.0.1:``port`` (``0`` picks a free port). Raises OSError when the port is taken.
+    ``statement``: (BackgroundCache, waiting(lang, error=None)) for ``/<lang>/spend``, or None."""
     port_ref = [port]
-    server = LocalServer((HOST, port), make_handler(cache, waiting_page, port_ref))
+    server = LocalServer((HOST, port), make_handler(cache, waiting_page, port_ref, statement))
     port_ref[0] = server.server_address[1]
     return server
 
@@ -252,10 +352,15 @@ def _log(msg):
     print(msg, flush=True)
 
 
-def serve(build, waiting_page, port=DEFAULT_PORT, ttl=DEFAULT_TTL, open_browser=True, log=_log, render=None, pick=None):
+def serve(build, waiting_page, port=DEFAULT_PORT, ttl=DEFAULT_TTL, open_browser=True, log=_log, render=None, pick=None,
+          statement=None):
+    """``statement``: {"build", "render" (data, lang, period), "waiting" (lang, error=None)} for the spend page."""
     cache = PageCache(build, ttl=max(MIN_TTL, ttl), render=render, pick=pick)
+    spend_view = None
+    if statement:
+        spend_view = (BackgroundCache(statement["build"], statement["render"], ttl=max(MIN_TTL, ttl)), statement["waiting"])
     try:
-        server = make_server(cache, waiting_page, port)
+        server = make_server(cache, waiting_page, port, spend_view)
     except OSError:
         if port and _running_monitor(port):
             url = f"http://{HOST}:{port}/"
@@ -264,7 +369,7 @@ def serve(build, waiting_page, port=DEFAULT_PORT, ttl=DEFAULT_TTL, open_browser=
                 webbrowser.open(url)
             return 0
         log(f"Port {port} is in use; picking a free port.")
-        server = make_server(cache, waiting_page, 0)
+        server = make_server(cache, waiting_page, 0, spend_view)
     url = f"http://{HOST}:{server.server_address[1]}/"
     log(f"Monitor running at {url}")
     log(f"Orca is read only while a page is open, at most once every {cache.ttl} s. "

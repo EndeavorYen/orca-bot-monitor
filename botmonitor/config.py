@@ -51,6 +51,10 @@ DEFAULTS = {
         # least busy_dispatches dispatches since the owner last touched it.
         "busy_cost_multiple": 2,
         "busy_cost_amount": None,
+        # When some of a bot's spend in the period has no price, (a) is weighed in
+        # tokens instead: busy_cost_multiple x the bot's median tokens per item, or
+        # at least busy_tokens tokens on the item.
+        "busy_tokens": 10_000_000,
         "busy_dispatches": 3,
         # Below this share of tokens tied to a bot, a period says low_coverage.
         "coverage_min_pct": 80,
@@ -99,6 +103,10 @@ DEFAULTS = {
     # API prices for the cost estimate, per `per_tokens` tokens. null: no cost,
     # only token counts. See config.example.json; fill in real prices yourself.
     "prices": None,
+    # The spend statement's label names, if you want your own words (the rules and evidence stay the
+    # same): {"busy_no_progress": {"en": "...", "zh-TW": "..."}, ...}. Also done_without_evidence,
+    # cost_no_delivery, overlap, no_work. null: the built-in wording (design manager-view §3.5, D7).
+    "spend_wording": None,
 }
 
 

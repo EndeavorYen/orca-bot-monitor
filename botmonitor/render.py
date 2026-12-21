@@ -631,6 +631,17 @@ def _fold(key, title, body, open_=False):
             f'{body}</details>')
 
 
+def spend_static_name(lang):
+    """The spend statement's file in static mode (``monitor.py --spend``): spend.html for English,
+    spend.<lang>.html otherwise. Fixed per language, so every inbox file links to it the same way."""
+    return "spend.html" if lang == "en" else f"spend.{lang}.html"
+
+
+def spend_link(t, href, cls):
+    """The one way from the inbox to the spend statement. No number and no money on the inbox itself."""
+    return f'<a class="{cls}" href="{e(href)}">{e(t["spend_link"])} →</a>'
+
+
 def render_attention(model, t, clock):
     sigs = model["warn"]
     if not sigs:
@@ -659,10 +670,12 @@ def team_state(b):
     return b["mode"]
 
 
-def render_team(model, t, clock):
+def render_team(model, t, clock, spend_href="spend.html"):
     bots = _bot_order(model["bots"])
+    # Beside the Team heading (laid over the right end of its row), outside the fold so it shows when closed.
+    link = f'<div class="teamlink">{spend_link(t, spend_href, "spendlink")}</div>'
     if not bots:
-        return _fold("team", t["sec_team"], f'<p class="none">{e(t["team_empty"])}</p>', open_=True)
+        return link + _fold("team", t["sec_team"], f'<p class="none">{e(t["team_empty"])}</p>', open_=True)
     lis = []
     for b in bots:
         st = team_state(b)
@@ -677,15 +690,16 @@ def render_team(model, t, clock):
             f'<span class="m">{e(t["team_counts"].format(n=b["open"], done=len(b["done_today"])))} · '
             f'{_time(clock, b["last"])}</span>'
             f'<span class="more">{e(t["spin_more"])} →</span></button></li>')
-    return _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>', open_=True)
+    return link + _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>', open_=True)
 
 
-def render_inbox(model, t, clock):
+def render_inbox(model, t, clock, spend_href="spend.html"):
     cards = action_items(model)
     return (render_answer(model, t, cards) + render_cards(model, t, clock, cards) + render_spin(model, t, clock)
-            + render_attention(model, t, clock) + render_done(model, t, clock) + render_team(model, t, clock)
+            + render_attention(model, t, clock) + render_done(model, t, clock) + render_team(model, t, clock, spend_href)
             + f'<footer class="foot"><p>{e(t["footer_how"])}</p>'
-              f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p></footer>'
+              f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p>'
+              f'<p>{spend_link(t, spend_href, "spendfoot")}</p></footer>'
             + render_panels(model, t, clock))
 
 
@@ -942,6 +956,7 @@ def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
     lang = lang or model["language"]
     t = strings(lang)
     model = localize(model, t)
+    spend_href = "spend" if live else spend_static_name(lang)
     switch, switch_css, switch_js = render_lang_switch(lang, t, links or {}, "live" if live else "static")
     clock = Clock(model["now"], model.get("timezone"), t)
     title = model["title"] or t["default_title"]
@@ -967,5 +982,5 @@ def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
         f'<header class="top"><div class="titles">{switch}<p class="team">{e(title)}</p>'
         f'<p class="sub">{e(" · ".join(notes))}</p>{"" if live else render_made_ago(model, t)}</div></header>'
         f'{render_live_bar(t, live) if live else ""}'
-        f'<main id="inbox">{render_inbox(model, t, clock)}</main>{alt}<div id="tip" role="status" hidden></div>'
+        f'<main id="inbox">{render_inbox(model, t, clock, spend_href)}</main>{alt}<div id="tip" role="status" hidden></div>'
         f'{switch_js}<script>{_asset("app.js")}</script></body></html>')

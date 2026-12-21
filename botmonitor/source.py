@@ -29,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from . import history, rules
@@ -188,7 +189,17 @@ def _cache_path(cfg):
     return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
+# --serve builds the inbox and the statement on two threads of one process, and both read, merge and
+# write the event cache: this lock keeps one from losing what the other saved (or reading it half-written).
+_CACHE_LOCK = threading.Lock()
+
+
 def _load_cache(path):
+    with _CACHE_LOCK:
+        return _read_cache(path)
+
+
+def _read_cache(path):
     if not path or not os.path.exists(path):
         return {}
     try:
@@ -202,7 +213,8 @@ def _save_cache(path, cache):
     if not path:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"       # two builds may save at once
+    # Two builds may save at once, also two threads of one process (--serve: the inbox and the statement).
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cache, fh, ensure_ascii=False)
     os.replace(tmp, path)
@@ -218,9 +230,25 @@ def all_items(snap, bot_id):
 
 
 def _checkpoint(path, cache, log):
-    """Save between fetches, so a build that is killed keeps what it has read."""
+    """Save between fetches, so a build that is killed keeps what it has read. Entries another build
+    saved meanwhile are kept."""
     try:
-        _save_cache(path, cache)
+        with _CACHE_LOCK:
+            _save_cache(path, {**_read_cache(path), **cache})
+    except OSError:
+        log("warning: the event cache could not be saved")
+
+
+def _save_merged(path, start, fresh, keep, log):
+    """The last save of a build: what it read or kept (``fresh``), plus what another build saved since
+    this one read the cache at ``start``. Never raises: the page does not depend on the cache."""
+    try:
+        with _CACHE_LOCK:
+            out = dict(fresh)
+            for key, entry in _read_cache(path).items():
+                if key not in out and (entry != start.get(key) or keep(entry)):
+                    out[key] = entry
+            _save_cache(path, out)
     except OSError:
         log("warning: the event cache could not be saved")
 
@@ -318,16 +346,19 @@ def _events(run, cfg, items, log, older=None, closed_since=None, now=None, stats
                 events[item["uid"]] = evs
             if fetch:
                 budget -= 1
-                _checkpoint(path, {**cache, **fresh}, log)
+                _checkpoint(path, fresh, log)
         if stats is not None:
             stats.update(deferred=deferred, failed=failed)
 
     keep_since = (now or int(time.time() * 1000)) - SPEND_CLOSED_ITEM_DAYS * DAY_MS
+
+    def keep(entry):
+        return isinstance(entry, dict) and entry.get("v") == EVENT_CACHE_VERSION and (entry.get("closed_at") or 0) >= keep_since
+
     for key, entry in cache.items():
-        if key not in fresh and isinstance(entry, dict) and entry.get("v") == EVENT_CACHE_VERSION \
-                and (entry.get("closed_at") or 0) >= keep_since:
+        if key not in fresh and keep(entry):
             fresh[key] = entry
-    _save_cache(path, fresh)
+    _save_merged(path, cache, fresh, keep, log)
     return events, ref_events
 
 

@@ -97,9 +97,9 @@ def spin_windows(view, snap):
     """The S1 and S3 hits of the view model (``history``) as ``build(spin=...)`` windows, or None
     when the view has no spin model.
 
-    S1 is about the bot (item None): from the start of its window to now. It is marked
-    ``no_progress_only``, so ``build`` lets it take only what would otherwise be "in progress, no
-    progress" (an unmarked bot-wide window takes everything not delivered). S3 is about one item, from
+    S1 is about the bot (item None): from the start of its window to now. ``build`` lets any bot-wide
+    window take only what would otherwise be "in progress, no progress" (the ``no_progress_only``
+    mark is kept for readers; it is the only behaviour now). S3 is about one item, from
     its first counted attempt to now; it is left out when that item's events could not be read,
     because a status change may have restarted the count. S2 is not here: it says a schedule keeps
     failing, and no spend can be tied to that schedule's runs."""
@@ -302,7 +302,9 @@ class _Ctx:
 def _spinning(c, rec, item, narrow=False):
     """In a window of this bot for ``item`` (None: bot-wide). ``narrow``: the ``no_progress_only`` ones."""
     for w in c.spin or ():
-        if w.get("bot") == rec["bot"] and w.get("item") == item and bool(w.get("no_progress_only")) == narrow \
+        # A bot-wide window (item None) only ever takes "no progress" spend: it says the bot's items
+        # did not move, not what each message bought. Only ``narrow`` asks for those.
+        if w.get("bot") == rec["bot"] and w.get("item") == item and (item is None) == narrow \
                 and (w.get("start") or 0) <= rec["ts"] < (w.get("end") or c.now + 1):
             return True
     return False
@@ -321,8 +323,8 @@ def _bucket(c, rec, start, end, moved):
 
 def _item_bucket(c, rec, start, end, moved):
     f = c.facts.get(rec["item"])
-    # The item's own window, or an unmarked bot-wide one.
-    of_item = _spinning(c, rec, None) or (rec["item"] is not None and _spinning(c, rec, rec["item"]))
+    # The item's own window (a bot-wide one only ever takes "no progress", see _bucket).
+    of_item = rec["item"] is not None and _spinning(c, rec, rec["item"])
     if f is None:
         # Nothing says it was delivered, so a spin window can still claim it.
         return "spinning" if of_item else "item_unknown"
@@ -364,11 +366,19 @@ def _item_commits(c, f, since, until):
     return total, len(paths)
 
 
-def _busy(c, f, spend, median, start, end, days, bot):
-    """§3.5. Returns (label | None, checked entry | None) for one open item with spend in the period."""
+def _busy(c, f, spend, median, start, end, days, bot, on_tokens=False):
+    """§3.5. Returns (label | None, checked entry | None) for one open item with spend in the period.
+
+    ``on_tokens``: (a) is weighed in tokens, because some of the bot's spend in the period (this
+    item's included) has no price; ``median`` is then the bot's median tokens per item. Comparing
+    cost would read unpriced spend as 0 and never flag it while the label says "evaluated"."""
     th, uid = c.th, f["uid"]
-    value = spend["cost"] if c.priced else spend["total_tokens"]
-    amount = _num(th, "busy_cost_amount") if c.priced else None
+    on_tokens = on_tokens or not c.priced
+    value = spend["total_tokens"] if on_tokens else spend["cost"]
+    if not c.priced:
+        amount = None
+    else:
+        amount = _num(th, "busy_tokens") if on_tokens else _num(th, "busy_cost_amount")
     multiple = _num(th, "busy_cost_multiple")
     a_met = value > 0 and (value >= multiple * median or (amount is not None and value >= amount))
     if not a_met:
@@ -404,8 +414,8 @@ def _busy(c, f, spend, median, start, end, days, bot):
     if evs is None:
         return None, _entry("busy_no_progress", "events_unavailable", **base)
     first = counted[0][0]
-    ev_a = {"met": True, "value": round(value, 6) if c.priced else value, "basis": "cost" if c.priced else "tokens",
-            "median_per_item": round(median, 6) if c.priced else median, "multiple": multiple, "amount": amount}
+    ev_a = {"met": True, "value": value if on_tokens else round(value, 6), "basis": "tokens" if on_tokens else "cost",
+            "median_per_item": median if on_tokens else round(median, 6), "multiple": multiple, "amount": amount}
     moved = [e for e in evs if e.get("kind") == "status" and (e.get("at") or 0) >= first]
     ev_c = {"met": not moved, "status_events": len(moved), "since": first}
     times = [_link_time(l, evs) for l in history.evidence_links(f["item"])]
@@ -567,18 +577,25 @@ def _period(c, days):
     # Labels for this period.
     labels, checked = [], []
     spend_of = {uid: a.out(priced) for uid, a in per_item.items()}
-    by_bot_items = {}
+    by_bot_items, by_bot_tokens = {}, {}
+    # Bots with unpriced spend in the period: "busy" weighs them in tokens (see _busy).
+    unpriced_bots = {bid for bid, row in per_bot.items() if priced and row["spend"].unpriced}
     for uid, a in per_item.items():
         f = c.facts.get(uid)
         if f is not None:
             by_bot_items.setdefault(f["bot"], []).append(a.cost if priced else a.total)
+            by_bot_tokens.setdefault(f["bot"], []).append(a.total)
+            if priced and a.unpriced:
+                unpriced_bots.add(f["bot"])
     bots_by_id = {b["id"]: b for b in c.bots}
     for uid, sp in spend_of.items():
         f = c.facts[uid] if uid in c.facts else None
         if f is None or f["status"] in ("done", "canceled") or sp["total_tokens"] == 0:
             continue
-        values = by_bot_items.get(f["bot"]) or [0]
-        label, entry = _busy(c, f, sp, statistics.median(values), start, end, days, bots_by_id.get(f["bot"]) or {})
+        on_tokens = f["bot"] in unpriced_bots
+        values = (by_bot_tokens if on_tokens else by_bot_items).get(f["bot"]) or [0]
+        label, entry = _busy(c, f, sp, statistics.median(values), start, end, days, bots_by_id.get(f["bot"]) or {},
+                             on_tokens=on_tokens)
         if label:
             labels.append(label)
         if entry:
@@ -791,8 +808,10 @@ def _closer_gap(facts, unread):
         return None, 0
     deferred = missing & set((unread or {}).get("deferred") or ())
     pending = deferred | (missing & set((unread or {}).get("failed") or ()))
-    if deferred or (pending and len(missing) < len(facts)):
-        return "closer_events_pending", len(pending)
+    if deferred or len(missing) < len(facts):
+        # Some read and others not: pending, never "evaluated" on part of the data, whether or not
+        # the snapshot lists what is still unread.
+        return "closer_events_pending", len(pending or missing)
     return ("closer_events_unavailable", 0) if len(missing) == len(facts) else (None, 0)
 
 
@@ -801,7 +820,7 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
           spin_gaps=()):
     """The spend model for one snapshot. ``records`` come from ``records_from_usage``.
 
-    ``spin``: list of {"bot", "item" (or None), "start", "end"} windows, or None when no source
+    ``spin``: list of {"bot", "item" (or None: bot-wide, takes only "no progress"), "start", "end"} windows, or None when no source
     exists (``spin_source: unavailable``). ``spin_gaps``: what those windows leave out
     (``spin_gaps``); the spinning status then says ``partial``. ``handoffs``: list of {"bots": [id, id]}, or None.
     ``commits``: ``commits(path, since_ms, until_ms)``, or None. ``read_days``: how far back the logs
@@ -839,7 +858,7 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
     unread = snap.get("closer_events_unread")
     c.canceled_gap = _closer_gap([f for f in recent if f["status"] == "canceled"], unread)
     c.done_gap = _closer_gap([f for f in recent if f["level"] == "L1" and f["role"] not in NO_PR_ROLES], unread)
-    c.link_times = bool(snap.get("link_times_from_events"))
+    c.link_times = True      # a PR / URL / file link no event dates is "unknown", never "not new"
     c.records = []
     for r in records:
         cost = usage.message_cost(prices, r.get("model"), r.get("variant"), r["tokens"]) if c.priced else None
