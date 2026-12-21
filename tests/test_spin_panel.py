@@ -702,9 +702,6 @@ class SpinPanelBrowserTest(unittest.TestCase):
             pg.evaluate("""n => { const c = document.querySelector(`.act-card:nth-child(${n})`);
                 window.scrollTo(0, window.scrollY + c.getBoundingClientRect().bottom - innerHeight + 24); }""", n)
             pg.wait_for_timeout(100)
-            nxt = pg.locator(f".act-card:nth-child({n + 1})")
-            before = nxt.bounding_box()["y"] if nxt.count() else None
-            height = card.bounding_box()["height"]
             card.locator(".go").click()
             note = card.locator(".copied")
             note.wait_for(state="visible", timeout=3000)
@@ -713,29 +710,25 @@ class SpinPanelBrowserTest(unittest.TestCase):
                 const note = c.querySelector('.copied').getBoundingClientRect(), box = c.getBoundingClientRect();
                 const b = c.querySelector('.go').getBoundingClientRect();
                 const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-                const gap = Math.max(0, b.top - note.bottom, note.top - b.bottom);  // vertical distance to the button
-                const hx = Math.max(0, b.left - note.right, note.left - b.right);   // horizontal distance
-                return {overlap: note.top < box.bottom && note.bottom > box.top, onButton: !!hit.closest('.go'),
-                        inView: note.top >= 0 && note.bottom <= innerHeight && note.left >= 0 && note.right <= innerWidth,
-                        gap: gap, hx: hx, over: note.left < b.right && note.right > b.left && note.top < b.bottom && note.bottom > b.top};
+                const others = [...document.querySelectorAll('.act-card')].filter(x => x !== c)
+                    .some(x => { const o = x.getBoundingClientRect(); return note.top < o.bottom && note.bottom > o.top; });
+                return {inside: note.top >= box.top && note.bottom <= box.bottom + 1 && note.left >= box.left && note.right <= box.right + 1,
+                        others: others, onButton: !!hit.closest('.go'), width: document.documentElement.scrollWidth,
+                        over: note.left < b.right && note.right > b.left && note.top < b.bottom && note.bottom > b.top};
             }""", n)
             where = (fail, w, n)
-            self.assertFalse(r["overlap"], where)        # nothing of its own card is covered
+            self.assertTrue(r["inside"], where)          # the note is part of its own card ...
+            self.assertFalse(r["others"], where)         # ... so it covers no other card's title
             self.assertFalse(r["over"], where)           # nor the button that was clicked
             self.assertTrue(r["onButton"], where)        # the button can be pressed again
-            self.assertTrue(r["inView"], where)
-            self.assertLessEqual(r["gap"] + r["hx"], 90, where)   # right next to the button, not a screen away
-            self.assertEqual(card.bounding_box()["height"], height, where)
-            if before is not None:
-                self.assertEqual(nxt.bounding_box()["y"], before, where)  # nothing below moved
-            if not fail:
-                self.assertEqual(note.evaluate("n => getComputedStyle(n).pointerEvents"), "none")
+            self.assertLessEqual(r["width"], w, where)
+            self.assertTrue(note.inner_text().startswith(("Could not copy" if fail else "Copied.")), where)
 
-    def test_copy_success_note_sits_next_to_its_button_and_pushes_nothing(self):
+    def test_copy_success_note_sits_inside_its_card_and_covers_no_other_card(self):
         for w, h in ((1366, 768), (390, 844)):
             self.copy_round(False, w, h)
 
-    def test_copy_failure_note_sits_next_to_its_button_and_pushes_nothing(self):
+    def test_copy_failure_note_sits_inside_its_card_and_covers_no_other_card(self):
         for w, h in ((1366, 768), (390, 844)):
             self.copy_round(True, w, h)
 
@@ -751,12 +744,12 @@ class SpinPanelBrowserTest(unittest.TestCase):
         card.locator(".go").click()
         note.wait_for(state="visible", timeout=3000)
         self.assertIn("bad", note.get_attribute("class"))
-        self.assertIn("orca bot item show 153", note.inner_text())
+        self.assertIn("orca orchestration send --to bot:Rigel --item 153", note.inner_text())
         for _ in range(2):  # clicking the note, even selecting its text, keeps it
             note.click()
             note.click(click_count=3)
             self.assertTrue(note.is_visible())
-        self.assertIn("orca bot item show 153", pg.evaluate("String(window.getSelection())"))
+        self.assertIn("orca orchestration send --to bot:Rigel --item 153", pg.evaluate("String(window.getSelection())"))
         # the button still answers: nothing sits over it, and a second try shows the note again
         self.assertTrue(pg.evaluate("""() => { const b = document.querySelector('.act-card.first .go').getBoundingClientRect();
             return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2).closest('.go'); }"""))
@@ -943,7 +936,7 @@ class SpinPanelBrowserTest(unittest.TestCase):
         self.addCleanup(pg.close)
         pg.goto(f"http://127.0.0.1:{port}/en/")
         pg.click("#sec-team > summary")  # the reader closes a fold that is open by default
-        second = pg.locator(".act-card:nth-child(2) a.go")  # task 7 is the newest: second
+        second = pg.locator(".act-card:nth-child(2) .go")  # task 7 is the newest: second
         second.focus()
         key = pg.evaluate("document.activeElement.closest('.act-card').dataset.card")
         pg.evaluate("document.querySelector('.act-card').dataset.probe = '1'")

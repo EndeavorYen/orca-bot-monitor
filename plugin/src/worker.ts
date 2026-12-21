@@ -137,7 +137,7 @@ export function tidyInbox(inbox: Inbox): Inbox {
     rows?.map((r) => {
       const o: Record<string, unknown> = { ...(r as Record<string, unknown>) }
       for (const [k, v] of Object.entries(o)) {
-        if (typeof v === 'string') o[k] = clip(v, k === 'reason' ? 300 : k === 'title' || k === 'doing' ? 160 : 120)
+        if (typeof v === 'string') o[k] = clip(v, k === 'reason' || k === 'action_hint' ? 300 : k === 'title' || k === 'doing' ? 160 : 120)
       }
       return o as T
     })

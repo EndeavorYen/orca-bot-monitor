@@ -80,6 +80,7 @@ To remove the plugin: `orca plugin dev unload plugin --json`.
 ### What Orca cannot do yet
 
 - **No one-click copy.** Components panels have no clipboard API. Select the command text and paste it into a terminal.
+- **No way to open an item or answer one from the plugin.** The plugin API has no call for them (`workspace.open` opens a workspace, not an item; `shell.openExternal` opens only http(s) and mailto links), and the CLI has no command that answers an item as you. So each card shows what it can honestly do: **Open chat** (the command `orca bot chats open <chat id> --bot <name or id> --focus` to paste into a terminal: Orca opens the chat that owns the task; it answers nothing), **Open link** (the PR or page), **View item** (`orca bot item show <n>`, which only shows the item), or **Nudge** / **Unblock** (an `orca orchestration send --to bot:<name or id> --item <n> --subject "Status check: task <n>"` or `"Unblock: task <n> is waiting on <other>"` `--body <your message>` command that mails the bot; replace `<your message>` with your text in single quotes, or the shell refuses it on purpose). The width of the panel at 280 px cannot be checked outside Orca; look at it in Orca. The plugin runs none of these; its only Orca access is its own settings.
 - **No link into Settings.** Plugins cannot open the Settings page. The panel names the path (Settings → Plugins → Bot Monitor Inbox) instead.
 - **Only web links open.** A file path for the full page is shown in a code block to open by hand.
 

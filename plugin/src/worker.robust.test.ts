@@ -366,7 +366,7 @@ test('bot, target, command and name are clipped', async () => {
   const inbox = clone(demoInbox)
   inbox.cards[1].bot = 'B'.repeat(500)
   inbox.cards[1].target = 'T'.repeat(500)
-  inbox.cards[1].command = 'orca bot item show ' + '9'.repeat(1000)
+  inbox.cards[1].command = 'orca orchestration send --to bot:Lyra --item 154 --body ' + '9'.repeat(1000)
   inbox.team![0].name = 'N'.repeat(500)
   inbox.attention![0].bot = 'A'.repeat(500)
   const r = await run(printing(okJson(inbox)))
@@ -379,5 +379,5 @@ test('bot, target, command and name are clipped', async () => {
   assert.equal(r.inbox.attention![0].bot.length, 80)
   // Short values and nulls are untouched.
   assert.equal(r.inbox.cards[0].target, null)
-  assert.equal(r.inbox.cards[0].command, 'orca bot item show 153')
+  assert.equal(r.inbox.cards[0].command, demoInbox.cards[0].command)
 })

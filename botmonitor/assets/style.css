@@ -76,15 +76,21 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .act-card .kind{font-size:12px;font-weight:600;color:var(--bad-fg)}
 .act-card .title{font-weight:600;font-size:15px;overflow-wrap:anywhere}
 .act-card .who{color:var(--muted);font-weight:400}
+.act-card .where{color:var(--fg);font-size:13px;font-weight:600;overflow-wrap:anywhere}
 .act-card .why{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
-.go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:10px;background:var(--go-bg);color:var(--go-fg);font-weight:700;font-size:15px;text-decoration:none;cursor:pointer;white-space:nowrap}
+.act-card .act-link{grid-column:1/-1;justify-self:start;display:inline-flex;align-items:center;min-height:32px;font-size:13px;font-weight:600;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.act-card .act-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 18px;border:0;border-radius:10px;background:var(--go-bg);color:var(--go-fg);font-weight:700;font-size:15px;text-decoration:none;cursor:pointer;white-space:normal;text-align:center;max-width:340px}
 .go:hover{filter:brightness(1.08)}
+.go.sub{background:transparent;color:var(--fg);border:1px solid var(--line);font-weight:600}
+.go.sub:hover{filter:none;background:var(--muted-bg)}
 .go.off{background:var(--muted-bg);color:var(--muted-fg);cursor:default}
 /* The note after a copy, good or bad: it floats right under the card of the button that was clicked (app.js puts it
    there, above when the window has no room below). It covers nothing of that card and pushes nothing. A good one
    lets clicks through; a bad one holds the command, so it can be selected. */
-.copied{position:fixed;left:8px;top:0;z-index:20;width:min(360px,calc(100vw - 16px));font-size:13px;font-weight:600;color:var(--ok-fg);background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok-fg) 30%,transparent);border-radius:10px;padding:8px 12px;overflow-wrap:anywhere;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;user-select:text;-webkit-user-select:text}
-.copied.bad{cursor:text;pointer-events:auto;color:var(--warn-fg);background:var(--warn-bg);border-color:var(--warn-line)}
+.copied{grid-column:1/-1;font-size:13px;font-weight:600;line-height:1.45;color:var(--ok-fg);background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok-fg) 30%,transparent);border-radius:10px;padding:8px 12px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.copied[hidden]{display:none}
+.copied.bad{cursor:text;color:var(--warn-fg);background:var(--warn-bg);border-color:var(--warn-line)}
 .fold{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
 .fold summary{padding:12px 16px;font-size:15px;list-style:none;display:flex;align-items:center;gap:8px;min-height:44px}
 .fold summary::-webkit-details-marker{display:none}
@@ -316,7 +322,7 @@ html.js .tl-7d .tl[data-range="7d"]{display:block}
 
 @media (max-width:640px){
   .act-card{grid-template-columns:1fr}
-  .go{justify-self:start}
+  .go{justify-self:start;max-width:100%}
   .spin-row{grid-template-columns:1fr}
   .spin-row .linkbtn{grid-column:1;grid-row:auto;justify-self:start}
   .botpanel{top:auto;left:0;width:100%;max-height:88vh;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.2)}

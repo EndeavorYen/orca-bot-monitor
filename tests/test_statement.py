@@ -108,7 +108,7 @@ class DemoStatementTest(unittest.TestCase):
         self.assertIn("&amp;back=spend.html%3Fperiod%3D7d%23look-7-1", first)
         self.assertIn("flag=The%20spend%20statement%20flagged%20%E2%80%9CBusy%2C%20no%20progress%E2%80%9D%3A%20task%20102%20%C2%B7%20%2424.00", first)
         self.assertIn('data-copy="orca bot item show 102"', first)
-        self.assertIn(">Copy the command to open task 102</button>", first)
+        self.assertIn(">Copy the command to view task 102</button>", first)
         # The headline names the first entry (label, bot, amount, first evidence) and links down to it.
         self.assertIn('<div class="st-first"><a href="#look-7-1">Worth a look first: Busy, no progress · Atlas · $24.00 ↓</a>'
                       '<p class="s-first-ev">Spent $24.00 on this task in the period, 8.3× the bot&#x27;s median per task</p></div>', week)

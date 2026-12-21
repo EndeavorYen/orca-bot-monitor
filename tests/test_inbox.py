@@ -84,18 +84,26 @@ class CardTest(unittest.TestCase):
 
     def test_question_is_the_reason_and_button_copies_the_command(self):
         s = snap([item(7, "needs_you", 2, question={"text": "LRU or TTL?"})])
-        # The button says it copies a command; both messages say to paste it into a terminal.
-        cases = (("en", "Answer: copy command", "Copied orca bot item show 7. Paste it into a terminal to open task 7.",
-                  "Could not copy. Paste this into a terminal to open task 7: orca bot item show 7"),
-                 ("zh-TW", "回答：複製指令", "已複製 orca bot item show 7，貼到終端機執行就能打開工作 7。",
-                  "無法自動複製。請把這行貼到終端機執行，打開工作 7：orca bot item show 7"))
-        for lang, label, copied, failed in cases:
+        # No chat to open: a secondary button that says so, and the card says where to look. The note says where to paste.
+        cases = (("en", "No chat found: copy view command",
+                  "Copied. Paste it into a terminal: it only prints task 7 and cannot answer. "
+                  "No chat was found: look for task 7 under Atlas in Orca.",
+                  "Could not copy. Paste it into a terminal: it only prints task 7 and cannot answer. "
+                  "No chat was found: look for task 7 under Atlas in Orca. Command: orca bot item show 7",
+                  "No chat found for this task. In Orca, look for task 7 under Atlas."),
+                 ("zh-TW", "找不到對話：複製查看指令",
+                  "已複製。貼到終端機：它只會印出工作 7，不能回答。找不到對話：請在 Orca 的 Atlas 底下自己找工作 7。",
+                  "無法自動複製。貼到終端機：它只會印出工作 7，不能回答。找不到對話：請在 Orca 的 Atlas 底下自己找工作 7。"
+                  "指令：orca bot item show 7",
+                  "找不到這個工作的對話。請在 Orca 的 Atlas 底下找工作 7。"))
+        for lang, label, copied, failed, where in cases:
             page = inbox(page_for(s, lang=lang))
             self.assertIn('<span class="why">LRU or TTL?</span>', page)
+            self.assertIn(f'<span class="where">{where}</span>', page)
             self.assertIn('data-copy="orca bot item show 7"', page)
             self.assertIn(f'data-copied="{copied}"', page)
             self.assertIn(f'data-copy-failed="{failed}"', page)
-            self.assertRegex(page, rf'<button type="button" class="go copy"[^>]*>{label}</button>')
+            self.assertRegex(page, rf'<button type="button" class="go copy sub"[^>]*>{label}</button>')
             self.assertIn('class="copied" role="status"', page)
 
     def test_bad_numbers_never_crash_and_get_no_command(self):
@@ -110,11 +118,14 @@ class CardTest(unittest.TestCase):
             self.assertNotIn("data-copy=", page, repr(bad))
             self.assertIn('class="go off"', page)
 
-    def test_link_on_the_item_wins_over_the_command(self):
+    def test_link_stays_below_the_button_and_the_command_stays_the_action(self):
         links = [{"kind": "pr", "ref": "acme/web#7", "url": "https://example.test/acme/web/pull/7"}]
         page = inbox(page_for(snap([item(7, "needs_you", 2, links=links)])))
-        self.assertIn('<a class="go" href="https://example.test/acme/web/pull/7" target="_blank" rel="noopener noreferrer"', page)
-        self.assertNotIn("data-copy=", page)
+        link = '<a class="act-link" href="https://example.test/acme/web/pull/7" target="_blank" rel="noopener noreferrer"'
+        self.assertIn(link, page)
+        self.assertIn('data-copy="orca bot item show 7"', page)
+        self.assertLess(page.index('class="go copy sub"'), page.index(link), "the action is above the secondary link")
+        self.assertNotIn('<a class="go"', page)
         plain_url = [{"kind": "url", "url": "https://example.test/doc"}]
         self.assertIn('href="https://example.test/doc"', page_for(snap([item(8, "needs_you", 2, links=plain_url)])))
 
@@ -135,12 +146,16 @@ class CardTest(unittest.TestCase):
 
     def test_three_verbs(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for verb in ("Nudge: copy command", "Unblock: copy command", "Answer: copy command"):
+        for verb in ("Nudge Rigel: copy command", "Unblock: copy command for Lyra", "Copy &quot;open chat&quot; command"):
             self.assertIn(verb, page)
         zh = inbox(render_page(analyze(load_demo(), cfg()), lang="zh-TW"))
-        for verb in ("催一下：複製指令", "解除卡住：複製指令", "回答：複製指令"):
+        for verb in ("催 Rigel：複製指令", "解除卡住：複製給 Lyra 的指令", "複製「打開對話」指令"):
             self.assertIn(verb, zh)
         self.assertNotIn("解開", zh)
+        for word in ("Answer", "回答"):  # no button promises an answer: none of them can make one
+            self.assertNotRegex(page + zh, rf'class="go[^"]*"[^>]*>{word}')
+        for opens in ("Open chat", "打開對話"):  # a button that only copies never starts with "open"
+            self.assertNotRegex(page + zh, rf'<button[^>]*>{opens}')
 
     def test_reasons_use_plain_words_and_count_forms(self):
         for lang in LANGS:
@@ -422,12 +437,14 @@ class FirstScreenBrowserTest(unittest.TestCase):
             base = "file:///" + os.path.join(tmp, "en.html").replace("\\", "/")
             page.goto(base)
             second = page.locator(".act-card:nth-child(2) .go")
-            before = second.bounding_box()["y"]
             page.click(".act-card.first .go")
             note = page.locator(".act-card.first .copied")
             note.wait_for(state="visible", timeout=3000)
-            self.assertIn("Paste it into a terminal", note.inner_text())
-            self.assertEqual(second.bounding_box()["y"], before, "the note must not push the next card down")
+            text = note.inner_text()
+            self.assertIn("Paste it into a terminal", text)
+            self.assertIn("sends nothing", text)
+            note_box, next_box = note.bounding_box(), page.locator(".act-card:nth-child(2)").bounding_box()
+            self.assertLessEqual(note_box["y"] + note_box["height"], next_box["y"] + 1, "the note must not cover the next card")
             # Static file: "made ... ago" is filled in by the browser.
             self.assertIn("This page was made", page.locator("p.made").inner_text())
             # History opens from the footer; extra hash parts do not break it; office only from ?view=office.
@@ -494,7 +511,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 page.goto(f"http://127.0.0.1:{port}/en/")
                 page.click("#sec-done > summary")
                 page.click("#sec-team > summary")  # the team is open by default; the reader closes it
-                q = 'button[data-copy="orca bot item show 127"]'  # the question card stays after the next read
+                q = 'button[data-copy="orca bot chats open demo-chat-127 --bot Vega --focus"]'  # the question card stays after the next read
                 page.focus(q)
                 page.keyboard.press("Enter")
                 page.locator(".act-card", has=page.locator(q)).locator(".copied").wait_for(state="visible", timeout=3000)
@@ -509,7 +526,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.getElementById('sec-done').open"))
                 self.assertFalse(page.evaluate("document.getElementById('sec-team').open"))
                 self.assertTrue(page.locator(".act-card", has=page.locator(q)).locator(".copied").is_visible())
-                self.assertEqual(page.evaluate("document.activeElement.getAttribute('data-copy')"), "orca bot item show 127")
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('data-copy')"), "orca bot chats open demo-chat-127 --bot Vega --focus")
                 # The server stops answering: the answer and the cards fade.
                 server.shutdown()
                 server.server_close()

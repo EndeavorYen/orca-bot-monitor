@@ -106,6 +106,14 @@ def _web_url(value):
     return value if host else None
 
 
+def _chat_id(item):
+    """The id of the chat that owns the item (`bot item list` rows carry ``chat: {id, kind, title}``), else None.
+    Only the id is kept: ``orca bot chats open <id>`` takes it, and the card never shows chat titles."""
+    chat = item.get("chat")
+    chat_id = chat.get("id") if isinstance(chat, dict) else None
+    return chat_id if isinstance(chat_id, str) else None
+
+
 def item_link(item, red):
     """The web page for an item's next step: a PR link's URL first, then a plain
     URL link, then a PR URL Orca put on a helper's link. Only http(s) URLs, so
@@ -334,6 +342,8 @@ def _analyze_bot(bot, items, snap, ctx):
         base = {"ref": red.item_ref(item), "title": red.item_title(item), "status": status, "at": act,
                 "idle_hours": round(idle_h, 1), "uid": item.get("uid"),
                 "number": None if red.enabled else item.get("number"),
+                "chat": None if red.enabled else _chat_id(item),
+                "bot_id": None if red.enabled else bot.get("id"),
                 "link": item_link(item, red)}
         row = {**base, "blocker": blocker, "blocker_bot": blocker_bot, "bot": bot["name"],
                "wait_since": wait.get("at") or act, "note": red.note(wait_text), "live": len(live)}
@@ -487,7 +497,8 @@ def _mutual_waits(bots, snap, all_items, ctx):
             a["signals"].append({"ref": row["ref"], "title": row["title"], "status": "waiting", "at": row["at"],
                                  "note": row["note"],
                                  "idle_hours": row["idle_hours"], "kind": "mutual_wait", "target": target,
-                                 "number": row["number"], "link": row["link"],
+                                 "number": row["number"], "link": row["link"], "chat": row.get("chat"),
+                                 "bot_id": row.get("bot_id"),
                                  "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})
             pairs.setdefault((a["name"], target), []).append(
                 {"ref": row["ref"], "title": row["title"], "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})

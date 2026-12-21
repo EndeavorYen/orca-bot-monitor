@@ -745,6 +745,11 @@
    {
     "uid": "vega-item-127",
     "number": 127,
+    "chat": {
+     "id": "demo-chat-127",
+     "kind": "chat",
+     "title": "Cache eviction"
+    },
     "title": "Choose cache eviction policy",
     "status": "needs_you",
     "createdAt": 1773100800000,
