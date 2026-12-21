@@ -10,6 +10,7 @@ out/index.<other>.html, linked by the switch at the top of the page).
     python3 monitor.py --demo               # made-up demo data
     python3 monitor.py --redact             # hide titles and notes for sharing
     python3 monitor.py --serve              # live page on http://127.0.0.1:8765/
+    python3 monitor.py --spend              # also write the spend statement (spend.html)
 """
 import argparse
 import copy
@@ -22,7 +23,7 @@ from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
 from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, config_language, pick_language
 from botmonitor import serve as live_server
-from botmonitor import spend, usage
+from botmonitor import spend, statement, usage
 from botmonitor.render import inbox_view, render_page, render_waiting_page
 from botmonitor.source import OrcaError, collect, load_demo
 
@@ -81,6 +82,40 @@ def build_model(args):
     return {"model": model, "refresh": refresh, "configured": cfg.get("language")}
 
 
+def build_statement(args):
+    """The spend statement's page model. Only this view reads what spend needs (``collect(spend=True)``):
+    the inbox, the static inbox and ``--json`` keep spend off. Demo mode reads no log and no Orca."""
+    if args.demo:
+        cfg = load_config(args.config, warn=warn_once) if args.config else copy.deepcopy(DEFAULTS)
+        snap = load_demo(args.fixture) if args.fixture else load_demo()
+        pm = statement.build_demo(snap, redact=args.redact, title=snap.get("title") or cfg.get("title"))
+    else:
+        cfg = load_config(args.config, warn=warn_once)
+        snap = collect(cfg, spend=True)
+        view = analyze(snap, cfg, redact=args.redact)
+        keep = {}
+        usage_model = usage.build_safe(snap, cfg, log=warn_once, keep=keep)
+        model = spend.build_safe(snap, cfg, keep, usage_model, log=warn_once, commits=spend.git_commits,
+                                 redact=args.redact, spin=spend.spin_windows(view, snap),
+                                 spin_gaps=spend.spin_gaps(view, snap))
+        pm = statement.page_model(snap, model, usage_model, redact=args.redact, title=cfg.get("title"))
+    return {"page": pm, "configured": configured_language(args, cfg), "wording": cfg.get("spend_wording")}
+
+
+STATEMENT_REFRESH = 15   # --serve: while the statement is still collecting, the page asks again this often
+
+
+def render_statement_for(built, lang, demo=False, live=None, names=None, period=None):
+    """The statement page in ``lang``. ``names`` (static mode): the inbox file of each language."""
+    pm = built["page"]
+    if live:
+        inbox, refresh = "./", (STATEMENT_REFRESH if pm["pending"]["total"] or pm["status"] == "waiting" else 0)
+    else:
+        inbox, refresh = (names or {}).get(lang) or "index.html", 0
+    return statement.render_statement(pm, lang, period=period, demo=demo, links=statement.statement_links(lang, bool(live)),
+                                      inbox_href=inbox, live=bool(live), refresh=refresh, wording=built.get("wording"))
+
+
 def static_names(out, lang):
     """File name of each language's page: ``out`` for ``lang``, ``<stem>.<other>.html`` for the other one."""
     stem, ext = os.path.splitext(os.path.basename(out))
@@ -120,6 +155,16 @@ def static_pages(args):
     return built["model"], pages
 
 
+def statement_pages(args):
+    """[(path, page)]: the statement beside ``--out``, one file per language the inbox is written in."""
+    built = build_statement(args)
+    lang = built["configured"] or DEFAULT_LANGUAGE
+    names = static_names(args.out, lang)
+    folder = os.path.dirname(os.path.abspath(args.out))
+    return [(os.path.join(folder, statement.static_name(code)), render_statement_for(built, code, demo=args.demo, names=names))
+            for code in names]
+
+
 def run_server(args):
     """``--serve``: read Orca only while a page is open, at most once per ``--ttl`` seconds.
 
@@ -141,9 +186,20 @@ def run_server(args):
     def waiting(lang):
         return render_waiting_page(lang, cfg.get("title"), live)
 
+    def spend_waiting(lang, error=None):
+        pm = statement.waiting_model(cfg.get("title"))
+        if error:
+            pm["status"] = "error"
+        return render_statement_for({"page": pm, "wording": cfg.get("spend_wording")}, lang, live=live)
+
+    # The statement builds on its own thread (it reads more than the inbox): the inbox never waits for it.
+    statement_view = {"build": lambda: build_statement(args), "waiting": spend_waiting,
+                      "render": lambda built, lang, period: render_statement_for(built, lang, demo=args.demo, live=live,
+                                                                                 period=period)}
     return live_server.serve(lambda: build_model(args), waiting, port=args.port, ttl=ttl,
                              open_browser=not args.no_browser,
-                             render=lambda built, lang: render_for(built, lang, demo=args.demo, live=live), pick=pick)
+                             render=lambda built, lang: render_for(built, lang, demo=args.demo, live=live), pick=pick,
+                             statement=statement_view)
 
 
 def print_json(args):
@@ -191,6 +247,9 @@ def main(argv=None):
     ap.add_argument("--lang", choices=[*LANGUAGES, PSEUDO],
                     help="default page language (default from config; else en, and the browser's in --serve)")
     ap.add_argument("--dump-snapshot", metavar="PATH", help="also write the raw snapshot JSON (keep it out of git)")
+    ap.add_argument("--spend", action="store_true",
+                    help="also write the spend statement (spend.html, spend.zh-TW.html) beside --out; "
+                         "it reads more than the inbox (closed tasks for 30 days, token logs)")
     ap.add_argument("--json", action="store_true",
                     help="print the inbox (answer and cards, every language) as JSON on stdout; write no page")
     live = ap.add_argument_group("live mode")
@@ -217,6 +276,14 @@ def main(argv=None):
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     for path, page in pages:
         write_atomic(path, page)
+    if args.spend:
+        try:
+            for path, page in statement_pages(args):
+                write_atomic(path, page)
+                print(f"{path}: spend statement")
+        except (OrcaError, FileNotFoundError) as exc:
+            print(f"error: the spend statement: {exc}", file=sys.stderr)
+            return 2
     tot = model["totals"]
     print(f"{args.out}: {tot['bots']} bots, {tot['act']} for you, {tot['warn']} stuck, {tot['info']} fyi")
     for path, _ in pages[1:]:

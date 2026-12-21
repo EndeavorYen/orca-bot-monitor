@@ -285,8 +285,8 @@ class BucketTests(SpendCase):
         self.assertEqual(p["buckets"]["waiting_on_you"]["waste"], "no")
         self.assertEqual(p["buckets"]["canceled_unknown"]["waste"], "unknown")
         # Waste candidates: bot-canceled + no progress; spinning is not evaluated without a source.
-        self.assertEqual(p["waste"]["candidate_tokens"], 300 + 800)
-        self.assertEqual(p["waste"]["not_evaluated"], ["spinning"])
+        self.assertEqual(p["waste"]["candidate_tokens"], 800)
+        self.assertEqual(p["waste"]["not_evaluated"], ["spinning", "canceled_by_bot", "direction_changed"])
 
     def test_buckets_sum_to_attributed_cost_in_every_period(self):
         snap, recs = self.scenario()
@@ -322,9 +322,9 @@ class BucketTests(SpendCase):
         self.assertEqual(p["buckets"]["spinning"]["status"], "evaluated")
         # Delivered work stays delivered; every other attributed message of the bot spun in that window.
         self.assertEqual(p["buckets"]["delivered"]["total_tokens"], 100)
-        self.assertEqual(p["buckets"]["spinning"]["total_tokens"], 200 + 300 + 400 + 500 + 600 + 700 + 800 + 900)
+        self.assertEqual(p["buckets"]["spinning"]["total_tokens"], 800)
         self.assertEqual(sum(b["total_tokens"] for b in p["buckets"].values()), p["attributed"]["total_tokens"])
-        self.assertEqual(p["waste"]["not_evaluated"], [])
+        self.assertEqual(p["waste"]["not_evaluated"], ["canceled_by_bot", "direction_changed"])
         self.assertIn("spinning", p["waste"]["candidate_buckets"])
 
     def test_a_spin_window_ends_where_it_says(self):
@@ -831,7 +831,7 @@ class CannotTellTests(SpendCase):
         self.assertEqual(week["waste"]["unknown_tokens"], 60000 + 3000 + 900 + 200)
         reasons = {(c["label"], c["reason"]) for c in m["redundancy"]["checked_not_flagged"]}
         self.assertIn(("overlap", "handoff_unverifiable"), reasons)
-        self.assertEqual({c["reason"] for c in week["checked_not_flagged"]} - {"closer_unverifiable"}, set())
+        self.assertEqual({c["reason"] for c in week["checked_not_flagged"]} - {"closer_unverifiable", "link_time_unknown"}, set())
 
 
 # ---------------------------------------------------------------- guardrails

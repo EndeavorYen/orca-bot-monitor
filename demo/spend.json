@@ -1,0 +1,2113 @@
+{
+ "_comment": "Made-up demo for the spend statement (monitor.py --demo --spend). Laid over a copy of demo/snapshot.json by botmonitor/statement.demo_inputs; times are hours before the snapshot's now. Fictional prices and model names, not real ones.",
+ "prices": {
+  "as_of": "2026-02-15",
+  "currency": "USD",
+  "per_tokens": 1000000,
+  "models": {
+   "demo-large": {
+    "input": 3.0,
+    "output": 15.0,
+    "cache_read": 0.3,
+    "cache_write_5m": 3.75,
+    "cache_write_1h": 6.0
+   },
+   "demo-small": {
+    "input": 0.8,
+    "output": 4.0,
+    "cache_read": 0.08,
+    "cache_write_5m": 1.0,
+    "cache_write_1h": 1.6
+   }
+  }
+ },
+ "roles": {
+  "Lyra": "research"
+ },
+ "bot_age_days": {
+  "Atlas": 120,
+  "Juno": 120,
+  "Orion": 120,
+  "Vega": 120,
+  "Lyra": 120,
+  "Nova": 120,
+  "Rigel": 120,
+  "Mira": 120
+ },
+ "closed_item_days": 30,
+ "items": {
+  "atlas-item-105": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772940139268,
+     "startedAt_h": 60.38
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#301",
+     "pr": {
+      "ref": "acme/api#301",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-106": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772803113049,
+     "startedAt_h": 99.52
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#302",
+     "pr": {
+      "ref": "acme/api#302",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-107": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773010662036,
+     "startedAt_h": 40.47
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#303",
+     "pr": {
+      "ref": "acme/api#303",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-108": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773090781251,
+     "startedAt_h": 19.91
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#304",
+     "pr": {
+      "ref": "acme/api#304",
+      "state": "open"
+     }
+    }
+   ]
+  },
+  "atlas-item-109": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773005142982,
+     "startedAt_h": 44.71
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#305",
+     "pr": {
+      "ref": "acme/api#305",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-110": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772893065078,
+     "startedAt_h": 77.59
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#306",
+     "pr": {
+      "ref": "acme/api#306",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-111": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773063342434,
+     "startedAt_h": 27.5
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#307",
+     "pr": {
+      "ref": "acme/api#307",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-112": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772950059046,
+     "startedAt_h": 60.95
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#308",
+     "pr": {
+      "ref": "acme/api#308",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-113": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772780287723,
+     "startedAt_h": 104.97
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/api#309",
+     "pr": {
+      "ref": "acme/api#309",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-160": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/api#310",
+     "pr": {
+      "ref": "acme/api#310",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-161": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/api#311",
+     "pr": {
+      "ref": "acme/api#311",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "juno-item-117": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772805802377,
+     "startedAt_h": 100.83
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#312",
+     "pr": {
+      "ref": "acme/web-app#312",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "juno-item-118": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772856552256,
+     "startedAt_h": 84.35
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#313",
+     "pr": {
+      "ref": "acme/web-app#313",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "juno-item-119": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772991664835,
+     "startedAt_h": 48.19
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#314",
+     "pr": {
+      "ref": "acme/web-app#314",
+      "state": "open"
+     }
+    }
+   ]
+  },
+  "juno-item-162": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#315",
+     "pr": {
+      "ref": "acme/web-app#315",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "mira-item-170": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/docs-site#316",
+     "pr": {
+      "ref": "acme/docs-site#316",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "mira-item-171": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/docs-site#317",
+     "pr": {
+      "ref": "acme/docs-site#317",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-141": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773031570035,
+     "startedAt_h": 35.64
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#318",
+     "pr": {
+      "ref": "acme/ops#318",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-142": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772910788342,
+     "startedAt_h": 70.61
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#319",
+     "pr": {
+      "ref": "acme/ops#319",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-143": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772816289436,
+     "startedAt_h": 97.12
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#320",
+     "pr": {
+      "ref": "acme/ops#320",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-144": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772586573047,
+     "startedAt_h": 162.6
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#321",
+     "pr": {
+      "ref": "acme/ops#321",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-145": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772891579879,
+     "startedAt_h": 73.63
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#322",
+     "pr": {
+      "ref": "acme/ops#322",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-146": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773105879971,
+     "startedAt_h": 14.63
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/ops#323",
+     "pr": {
+      "ref": "acme/ops#323",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-167": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/ops#324",
+     "pr": {
+      "ref": "acme/ops#324",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "nova-item-168": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/ops#325",
+     "pr": {
+      "ref": "acme/ops#325",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-125": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772779110638,
+     "startedAt_h": 108.74
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#326",
+     "pr": {
+      "ref": "acme/data-pipeline#326",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-163": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#327",
+     "pr": {
+      "ref": "acme/data-pipeline#327",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-164": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#328",
+     "pr": {
+      "ref": "acme/data-pipeline#328",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-130": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772696095856,
+     "startedAt_h": 130.65
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#329",
+     "pr": {
+      "ref": "acme/web-app#329",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-131": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772900101570,
+     "startedAt_h": 74.09
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#330",
+     "pr": {
+      "ref": "acme/web-app#330",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-132": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772919699093,
+     "startedAt_h": 68.36
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#331",
+     "pr": {
+      "ref": "acme/web-app#331",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-133": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772652967843,
+     "startedAt_h": 140.04
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#332",
+     "pr": {
+      "ref": "acme/web-app#332",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-134": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772556953355,
+     "startedAt_h": 168.55
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#333",
+     "pr": {
+      "ref": "acme/web-app#333",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-165": {
+   "links": [
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#334",
+     "pr": {
+      "ref": "acme/web-app#334",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "juno-item-116": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773108825765,
+     "startedAt_h": 13.07
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#231",
+     "pr": {
+      "ref": "acme/web-app#231",
+      "state": "merged"
+     }
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#212",
+     "pr": {
+      "ref": "acme/web-app#212",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-122": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772927446010,
+     "startedAt_h": 65.4
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#88",
+     "pr": {
+      "ref": "acme/data-pipeline#88",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-123": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772879209033,
+     "startedAt_h": 80.34
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#84",
+     "pr": {
+      "ref": "acme/data-pipeline#84",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "orion-item-124": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772876898524,
+     "startedAt_h": 82.0
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/data-pipeline#80",
+     "pr": {
+      "ref": "acme/data-pipeline#80",
+      "state": "open"
+     }
+    }
+   ]
+  },
+  "orion-item-126": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772923114726,
+     "startedAt_h": 66.84
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/docs-site#40",
+     "pr": {
+      "ref": "acme/docs-site#40",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-129": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1773088918268,
+     "startedAt_h": 19.65
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#212",
+     "pr": {
+      "ref": "acme/web-app#212",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "vega-item-135": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "state": "completed",
+     "title": "Implement and test",
+     "settledAt": 1772794351931,
+     "startedAt_h": 104.54
+    },
+    {
+     "kind": "pr",
+     "ref": "acme/web-app#205",
+     "pr": {
+      "ref": "acme/web-app#205",
+      "state": "merged"
+     }
+    }
+   ]
+  },
+  "atlas-item-102": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_a1",
+     "state": "completed",
+     "startedAt_h": 8.5
+    },
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_a2",
+     "state": "completed",
+     "startedAt_h": 6.2
+    },
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_a3",
+     "state": "completed",
+     "startedAt_h": 3.9
+    },
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_a4",
+     "state": "running",
+     "startedAt_h": 1.1
+    }
+   ]
+  },
+  "mira-item-151": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_m1",
+     "state": "completed",
+     "startedAt_h": 40.83
+    }
+   ],
+   "doneMeans": "Settings load from one file and the old loader is gone",
+   "closeNote": "Moved the loader, details in https://example.invalid/notes run e123456 commit 9f8e7d6c5b"
+  },
+  "mira-item-152": {
+   "links": [
+    {
+     "kind": "dispatch",
+     "ref": "ctx_demo_m2",
+     "state": "completed",
+     "startedAt_h": 111.61
+    }
+   ],
+   "doneMeans": "Lint passes with the new rules on every package"
+  }
+ },
+ "events": {
+  "atlas-item-102": [
+   {
+    "kind": "made",
+    "actor": "bot",
+    "h": 9.0
+   }
+  ],
+  "atlas-item-105": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 58.63
+   }
+  ],
+  "atlas-item-106": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 96.69
+   }
+  ],
+  "atlas-item-107": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 39.04
+   }
+  ],
+  "atlas-item-108": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 16.78
+   }
+  ],
+  "atlas-item-109": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 40.57
+   }
+  ],
+  "atlas-item-110": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 71.7
+   }
+  ],
+  "atlas-item-111": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 24.4
+   }
+  ],
+  "atlas-item-112": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 55.87
+   }
+  ],
+  "atlas-item-113": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 103.03
+   }
+  ],
+  "atlas-item-160": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 192.0
+   }
+  ],
+  "atlas-item-161": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 203.0
+   }
+  ],
+  "juno-item-116": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 11.77
+   }
+  ],
+  "juno-item-117": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 95.94
+   }
+  ],
+  "juno-item-118": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 81.85
+   }
+  ],
+  "juno-item-119": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 44.32
+   }
+  ],
+  "juno-item-162": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 214.0
+   }
+  ],
+  "orion-item-122": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 62.15
+   }
+  ],
+  "orion-item-123": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 75.55
+   }
+  ],
+  "orion-item-124": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 76.19
+   }
+  ],
+  "orion-item-125": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 103.36
+   }
+  ],
+  "orion-item-126": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 63.36
+   }
+  ],
+  "orion-item-163": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 225.0
+   }
+  ],
+  "orion-item-164": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 236.0
+   }
+  ],
+  "orion-item-172": [
+   {
+    "kind": "status",
+    "to": "canceled",
+    "from": "in_progress",
+    "actor": "owner",
+    "h": 192.0
+   }
+  ],
+  "vega-item-129": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 17.3
+   }
+  ],
+  "vega-item-130": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 126.42
+   }
+  ],
+  "vega-item-131": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 69.75
+   }
+  ],
+  "vega-item-132": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 64.31
+   }
+  ],
+  "vega-item-133": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 138.4
+   }
+  ],
+  "vega-item-134": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 165.07
+   }
+  ],
+  "vega-item-135": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 99.12
+   }
+  ],
+  "vega-item-165": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 247.0
+   }
+  ],
+  "lyra-item-138": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 50.48
+   }
+  ],
+  "lyra-item-139": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 68.79
+   }
+  ],
+  "lyra-item-140": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 42.14
+   }
+  ],
+  "lyra-item-166": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 258.0
+   }
+  ],
+  "nova-item-141": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 33.23
+   }
+  ],
+  "nova-item-142": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 66.78
+   }
+  ],
+  "nova-item-143": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 93.03
+   }
+  ],
+  "nova-item-144": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 156.84
+   }
+  ],
+  "nova-item-145": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 72.12
+   }
+  ],
+  "nova-item-146": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 12.59
+   }
+  ],
+  "nova-item-167": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 269.0
+   }
+  ],
+  "nova-item-168": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 280.0
+   }
+  ],
+  "rigel-item-149": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "owner",
+    "h": 108.33
+   }
+  ],
+  "rigel-item-150": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "owner",
+    "h": 18.71
+   }
+  ],
+  "rigel-item-169": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "owner",
+    "h": 291.0
+   }
+  ],
+  "mira-item-151": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 37.83
+   }
+  ],
+  "mira-item-152": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 108.61
+   }
+  ],
+  "mira-item-170": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 302.0
+   }
+  ],
+  "mira-item-171": [
+   {
+    "kind": "status",
+    "to": "done",
+    "from": "in_progress",
+    "actor": "bot",
+    "h": 313.0
+   }
+  ],
+  "atlas-item-101": [
+   {
+    "kind": "status",
+    "to": "in_progress",
+    "from": "planned",
+    "actor": "bot",
+    "h": 5.0
+   }
+  ],
+  "juno-item-114": [
+   {
+    "kind": "status",
+    "to": "in_progress",
+    "from": "planned",
+    "actor": "bot",
+    "h": 30.0
+   }
+  ],
+  "vega-item-128": [
+   {
+    "kind": "status",
+    "to": "in_progress",
+    "from": "planned",
+    "actor": "bot",
+    "h": 6.0
+   }
+  ],
+  "rigel-item-148": [
+   {
+    "kind": "made",
+    "actor": "owner",
+    "h": 3.0
+   }
+  ],
+  "orion-item-120": [
+   {
+    "kind": "status",
+    "to": "in_progress",
+    "from": "planned",
+    "actor": "bot",
+    "h": 26.0
+   }
+  ]
+ },
+ "windows": {
+  "ctx_demo_a1": {
+   "bot": "bot-atlas",
+   "item": "atlas-item-102",
+   "start_h": 8.5,
+   "end_h": 7.0,
+   "worktree": "/demo/wt-atlas-rate"
+  },
+  "ctx_demo_a2": {
+   "bot": "bot-atlas",
+   "item": "atlas-item-102",
+   "start_h": 6.2,
+   "end_h": 4.6,
+   "worktree": "/demo/wt-atlas-rate"
+  },
+  "ctx_demo_a3": {
+   "bot": "bot-atlas",
+   "item": "atlas-item-102",
+   "start_h": 3.9,
+   "end_h": 2.0,
+   "worktree": "/demo/wt-atlas-rate"
+  },
+  "ctx_demo_a4": {
+   "bot": "bot-atlas",
+   "item": "atlas-item-102",
+   "start_h": 1.1,
+   "end_h": null,
+   "worktree": "/demo/wt-atlas-rate"
+  },
+  "ctx_demo_m1": {
+   "bot": "bot-mira",
+   "item": "mira-item-151",
+   "start_h": 40.83,
+   "end_h": 38.33,
+   "worktree": "/demo/wt-mira-config"
+  },
+  "ctx_demo_m2": {
+   "bot": "bot-mira",
+   "item": "mira-item-152",
+   "start_h": 111.61,
+   "end_h": 109.11,
+   "worktree": "/demo/wt-mira-lint"
+  }
+ },
+ "commits": {
+  "/demo/wt-atlas-rate": [],
+  "/demo/wt-mira-config": [
+   237.82999999999998
+  ],
+  "/demo/wt-mira-lint": [
+   308.61
+  ]
+ },
+ "records": [
+  [
+   304.0,
+   "bot-mira",
+   "mira-item-170",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   293.0,
+   "bot-rigel",
+   "rigel-item-169",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   194.0,
+   "bot-orion",
+   "orion-item-172",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   167.07,
+   "bot-vega",
+   "vega-item-134",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   158.84,
+   "bot-nova",
+   "nova-item-144",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   140.4,
+   "bot-vega",
+   "vega-item-133",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   128.42000000000002,
+   "bot-vega",
+   "vega-item-130",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   110.61,
+   "bot-mira",
+   "mira-item-152",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   110.33,
+   "bot-rigel",
+   "rigel-item-149",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   109.41,
+   "bot-mira",
+   "mira-item-152",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   105.36,
+   "bot-orion",
+   "orion-item-125",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   105.03,
+   "bot-atlas",
+   "atlas-item-113",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   98.69,
+   "bot-atlas",
+   "atlas-item-106",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   97.94,
+   "bot-juno",
+   "juno-item-117",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   95.03,
+   "bot-nova",
+   "nova-item-143",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   77.55,
+   "bot-orion",
+   "orion-item-123",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   70.79,
+   "bot-lyra",
+   "lyra-item-139",
+   "small",
+   [
+    200000,
+    80000,
+    2000000
+   ]
+  ],
+  [
+   65.36,
+   "bot-orion",
+   "orion-item-126",
+   "large",
+   [
+    220000,
+    88000,
+    2200000
+   ]
+  ],
+  [
+   64.15,
+   "bot-orion",
+   "orion-item-122",
+   "large",
+   [
+    200000,
+    80000,
+    2000000
+   ]
+  ],
+  [
+   52.48,
+   "bot-lyra",
+   "lyra-item-138",
+   "small",
+   [
+    150000,
+    60000,
+    1500000
+   ]
+  ],
+  [
+   50.0,
+   null,
+   null,
+   "large",
+   [
+    130000,
+    52000,
+    1300000
+   ]
+  ],
+  [
+   44.14,
+   "bot-lyra",
+   "lyra-item-140",
+   "large",
+   [
+    180000,
+    72000,
+    1800000
+   ]
+  ],
+  [
+   41.04,
+   "bot-atlas",
+   "atlas-item-107",
+   "large",
+   [
+    190000,
+    76000,
+    1900000
+   ]
+  ],
+  [
+   40.23,
+   "bot-mira",
+   "mira-item-151",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   40.0,
+   "bot-vega",
+   "vega-item-127",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   39.43,
+   "bot-mira",
+   "mira-item-151",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   38.629999999999995,
+   "bot-mira",
+   "mira-item-151",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   35.23,
+   "bot-nova",
+   "nova-item-141",
+   "large",
+   [
+    160000,
+    64000,
+    1600000
+   ]
+  ],
+  [
+   33.0,
+   null,
+   null,
+   "large",
+   [
+    130000,
+    52000,
+    1300000
+   ]
+  ],
+  [
+   30.0,
+   "bot-vega",
+   "vega-item-127",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   29.0,
+   "bot-juno",
+   "juno-item-114",
+   "large",
+   [
+    210000,
+    84000,
+    2100000
+   ]
+  ],
+  [
+   27.4,
+   "bot-atlas",
+   "atlas-item-111",
+   "large",
+   [
+    240000,
+    96000,
+    2400000
+   ]
+  ],
+  [
+   26.0,
+   "bot-vega",
+   "vega-item-127",
+   "large",
+   [
+    260000,
+    104000,
+    2600000
+   ]
+  ],
+  [
+   25.0,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   21.3,
+   "bot-vega",
+   "vega-item-129",
+   "large",
+   [
+    290000,
+    116000,
+    2900000
+   ]
+  ],
+  [
+   20.71,
+   "bot-rigel",
+   "rigel-item-150",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   20.0,
+   "bot-juno",
+   "juno-item-114",
+   "large",
+   [
+    210000,
+    84000,
+    2100000
+   ]
+  ],
+  [
+   20.0,
+   "bot-juno",
+   "juno-item-114",
+   "demo-mystery",
+   [
+    20000,
+    8000,
+    0
+   ]
+  ],
+  [
+   18.78,
+   "bot-atlas",
+   "atlas-item-108",
+   "large",
+   [
+    280000,
+    112000,
+    2800000
+   ]
+  ],
+  [
+   18.3,
+   "bot-vega",
+   "vega-item-129",
+   "large",
+   [
+    290000,
+    116000,
+    2900000
+   ]
+  ],
+  [
+   16.77,
+   "bot-juno",
+   "juno-item-116",
+   "large",
+   [
+    229999,
+    92000,
+    2300000
+   ]
+  ],
+  [
+   14.77,
+   "bot-juno",
+   "juno-item-116",
+   "large",
+   [
+    229999,
+    92000,
+    2300000
+   ]
+  ],
+  [
+   14.59,
+   "bot-nova",
+   "nova-item-146",
+   "large",
+   [
+    240000,
+    96000,
+    2400000
+   ]
+  ],
+  [
+   12.77,
+   "bot-juno",
+   "juno-item-116",
+   "large",
+   [
+    229999,
+    92000,
+    2300000
+   ]
+  ],
+  [
+   12.0,
+   null,
+   null,
+   "large",
+   [
+    130000,
+    52000,
+    1300000
+   ]
+  ],
+  [
+   11.0,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   9.0,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   8.2,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   7.5,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   6.5,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   6.0,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   5.2,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   5.0,
+   "bot-vega",
+   "vega-item-128",
+   "large",
+   [
+    180000,
+    72000,
+    1800000
+   ]
+  ],
+  [
+   4.5,
+   "bot-atlas",
+   "atlas-item-101",
+   "large",
+   [
+    160000,
+    64000,
+    1600000
+   ]
+  ],
+  [
+   4.0,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   3.6,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   3.0,
+   null,
+   null,
+   "large",
+   [
+    130000,
+    52000,
+    1300000
+   ]
+  ],
+  [
+   2.8,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   2.5,
+   "bot-rigel",
+   "rigel-item-148",
+   "large",
+   [
+    200000,
+    80000,
+    2000000
+   ]
+  ],
+  [
+   2.2,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ],
+  [
+   2.0,
+   "bot-atlas",
+   "atlas-item-101",
+   "large",
+   [
+    160000,
+    64000,
+    1600000
+   ]
+  ],
+  [
+   2.0,
+   "bot-vega",
+   "vega-item-128",
+   "large",
+   [
+    180000,
+    72000,
+    1800000
+   ]
+  ],
+  [
+   1.5,
+   "bot-orion",
+   "orion-item-120",
+   "large",
+   [
+    170000,
+    68000,
+    1700000
+   ]
+  ],
+  [
+   1.2,
+   "bot-rigel",
+   "rigel-item-148",
+   "large",
+   [
+    200000,
+    80000,
+    2000000
+   ]
+  ],
+  [
+   1.0,
+   "bot-atlas",
+   "atlas-item-101",
+   "large",
+   [
+    160000,
+    64000,
+    1600000
+   ]
+  ],
+  [
+   0.9,
+   "bot-atlas",
+   "atlas-item-102",
+   "large",
+   [
+    250000,
+    100000,
+    2500000
+   ]
+  ]
+ ],
+ "spin": [
+  {
+   "bot": "bot-orion",
+   "item": "orion-item-120",
+   "start_h": 12.0,
+   "end_h": null
+  }
+ ],
+ "handoffs": [],
+ "models": {
+  "large": "demo-large",
+  "small": "demo-small"
+ }
+}

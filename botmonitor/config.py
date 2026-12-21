@@ -99,6 +99,10 @@ DEFAULTS = {
     # API prices for the cost estimate, per `per_tokens` tokens. null: no cost,
     # only token counts. See config.example.json; fill in real prices yourself.
     "prices": None,
+    # The spend statement's label names, if you want your own words (the rules and evidence stay the
+    # same): {"busy_no_progress": {"en": "...", "zh-TW": "..."}, ...}. Also done_without_evidence,
+    # cost_no_delivery, overlap, no_work. null: the built-in wording (design manager-view §3.5, D7).
+    "spend_wording": None,
 }
 
 

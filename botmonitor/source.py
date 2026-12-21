@@ -29,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from . import history, rules
@@ -202,7 +203,8 @@ def _save_cache(path, cache):
     if not path:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"       # two builds may save at once
+    # Two builds may save at once, also two threads of one process (--serve: the inbox and the statement).
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cache, fh, ensure_ascii=False)
     os.replace(tmp, path)
