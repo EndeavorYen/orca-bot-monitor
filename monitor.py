@@ -22,7 +22,7 @@ from botmonitor.analyze import analyze
 from botmonitor.config import DEFAULTS, load_config
 from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, config_language, pick_language
 from botmonitor import serve as live_server
-from botmonitor import usage
+from botmonitor import spend, usage
 from botmonitor.render import render_page, render_waiting_page
 from botmonitor.source import OrcaError, collect, load_demo
 
@@ -67,7 +67,14 @@ def build_model(args):
             json.dump(snap, fh, ensure_ascii=False)
     model = analyze(snap, cfg, redact=args.redact)
     # Token usage and cost (data only, no page shows it yet). Demo mode never reads real logs.
-    model["usage"] = usage.off("demo") if args.demo else usage.build_safe(snap, cfg, log=warn_once)
+    # Spend metrics and labels are built from the same read (also data only). No page shows them yet.
+    if args.demo:
+        model["usage"], model["spend"] = usage.off("demo"), spend.off("demo")
+    else:
+        keep = {}
+        model["usage"] = usage.build_safe(snap, cfg, log=warn_once, keep=keep)
+        model["spend"] = spend.build_safe(snap, cfg, keep, model["usage"], log=warn_once,
+                                          commits=spend.git_commits, redact=args.redact)
     refresh = args.refresh if args.refresh is not None else cfg.get("refresh_seconds", 300)
     return {"model": model, "refresh": refresh, "configured": cfg.get("language")}
 

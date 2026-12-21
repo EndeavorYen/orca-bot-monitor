@@ -3,7 +3,7 @@
   "title": "Bot team monitor",
   "language": null,
   "timezone": null,
-  "bots": ["Atlas", "Juno", "Orion", "Vega", "Lyra"],
+  "bots": ["Atlas", "Juno", "Orion", "Vega", {"name": "Lyra", "role": "research"}],
   "exclude_bots": [],
   "orca_command": null,
   "refresh_seconds": 300,
@@ -18,7 +18,11 @@
     "spin_runs": 3,
     "spin_failures": 3,
     "spin_attempts": 4,
-    "spin_window_hours": 24
+    "spin_window_hours": 24,
+    "busy_cost_multiple": 2,
+    "busy_cost_amount": null,
+    "busy_dispatches": 3,
+    "coverage_min_pct": 80
   },
   "bot_aliases": {"Lyra": ["LY"]},
   "humans": [],

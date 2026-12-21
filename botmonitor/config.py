@@ -18,7 +18,9 @@ DEFAULTS = {
     "language": None,
     # IANA zone name such as "Europe/Berlin"; null means the machine's local zone.
     "timezone": None,
-    # null means "ask `orca bot list`".
+    # null means "ask `orca bot list`". An entry is a bot name, or an object
+    # {"name": "Lyra", "role": "research"}: the owner-declared role. A research
+    # (or review) bot is not expected to leave a PR (design manager-view §3.2, D8).
     "bots": None,
     "exclude_bots": [],
     # null means $ORCA_CLI_COMMAND, falling back to "orca".
@@ -42,6 +44,16 @@ DEFAULTS = {
         "spin_failures": 3,
         "spin_attempts": 4,
         "spin_window_hours": 24,
+        # Spend labels (model only for now; botmonitor/spend.py, design §3.5).
+        # "Busy, no progress" needs an open item whose spend in the period is at
+        # least busy_cost_multiple x the median spend per item of its bot, or at
+        # least busy_cost_amount (in the price currency; null = off), and at
+        # least busy_dispatches dispatches since the owner last touched it.
+        "busy_cost_multiple": 2,
+        "busy_cost_amount": None,
+        "busy_dispatches": 3,
+        # Below this share of tokens tied to a bot, a period says low_coverage.
+        "coverage_min_pct": 80,
     },
     # Other names a bot goes by in wait notes, e.g. {"Juno Writer": ["Juno"]}.
     "bot_aliases": {},
@@ -127,6 +139,8 @@ def load_config(path=None, warn=None):
 # Spinning thresholds are counts and hours used as list sizes and windows:
 # whole numbers, at least 1.
 SPIN_KEYS = ("spin_runs", "spin_failures", "spin_attempts", "spin_window_hours")
+# Spend: a count of dispatches, whole and at least 1 like the spinning ones.
+WHOLE_KEYS = SPIN_KEYS + ("busy_dispatches",)
 
 
 def _whole(value):
@@ -154,7 +168,7 @@ def validate_thresholds(cfg, warn=None):
         warn("warning: thresholds must be an object; using the defaults")
         cfg["thresholds"] = copy.deepcopy(DEFAULTS["thresholds"])
     th = cfg["thresholds"]
-    for key in SPIN_KEYS:
+    for key in WHOLE_KEYS:
         value = th.get(key)
         fixed = threshold(th, key)
         if value != fixed or isinstance(value, bool):
@@ -164,6 +178,27 @@ def validate_thresholds(cfg, warn=None):
                 warn(f"warning: thresholds.{key} set to {fixed}")
             th[key] = fixed
     return cfg
+
+
+def bot_entries(cfg):
+    """[(name, role)] from the config's ``bots`` (None when it is null: ask Orca).
+    An entry is a name or ``{"name", "role"}``; anything else is skipped."""
+    raw = cfg.get("bots")
+    if raw is None:
+        return None
+    out = []
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, str):
+            out.append((entry, None))
+        elif isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            role = entry.get("role")
+            out.append((entry["name"], role.strip().lower() if isinstance(role, str) and role.strip() else None))
+    return out
+
+
+def bot_roles(cfg):
+    """{bot name: role} for the bots the config gives a role."""
+    return {name: role for name, role in bot_entries(cfg) or [] if role}
 
 
 def orca_command(cfg):

@@ -1022,8 +1022,11 @@ GAP_NOTES = {GAP_OLD_DISPATCHES: "the public Orca CLI lists closed tasks only fo
                          "so work after their completion cannot be tied to them"}
 
 
-def build(snap, cfg, now=None, run=None):
-    """The usage model for one snapshot. Never writes to Orca; reads logs and Orca read-only."""
+def build(snap, cfg, now=None, run=None, keep=None):
+    """The usage model for one snapshot. Never writes to Orca; reads logs and Orca read-only.
+
+    ``keep``: a dict that receives the per-message attribution (``messages``, ``assigned``,
+    ``dispatches``), which the spend model needs. It is never part of the returned model."""
     on, problem = _enabled(cfg)
     if not on:
         return dict(off(), setting_error=problem) if problem else off()
@@ -1063,6 +1066,8 @@ def build(snap, cfg, now=None, run=None):
         _save_cache(cache_file, cache)
 
     assigned = attribute(messages, dispatches, now, owned)
+    if keep is not None:
+        keep.update(messages=messages, assigned=assigned, dispatches=dispatches)
     prices = cfg.get("prices")
     # The public task list reaches back only CLOSED_ITEM_DAYS; a longer period has dispatches
     # nobody lists unless the internal dispatch table was read.
