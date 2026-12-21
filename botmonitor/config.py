@@ -62,6 +62,9 @@ DEFAULTS = {
     # Where `bot item show` results are cached between runs (keyed by item and
     # last event id). Relative paths are relative to monitor.py. null disables.
     "event_cache": "out/.event-cache.json",
+    # Only for the spend model (collect(spend=True); no page asks for it yet):
+    # at most this many `bot item show` calls for closed items per build.
+    "closed_events_per_build": 24,
     # Dispatch link states that count as a live worker.
     "live_dispatch_states": ["working", "ready", "running"],
     # Automation run statuses. An unknown status counts as in flight unless
@@ -152,6 +155,12 @@ def _whole(value):
         return max(1, int(value))
     except (OverflowError, ValueError):
         return None
+
+
+def closed_events_per_build(cfg):
+    """A whole number of at least 1; bad values give the default."""
+    good = _whole(cfg.get("closed_events_per_build"))
+    return DEFAULTS["closed_events_per_build"] if good is None else good
 
 
 def threshold(th, key):

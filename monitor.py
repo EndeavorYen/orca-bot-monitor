@@ -74,7 +74,9 @@ def build_model(args):
         keep = {}
         model["usage"] = usage.build_safe(snap, cfg, log=warn_once, keep=keep)
         model["spend"] = spend.build_safe(snap, cfg, keep, model["usage"], log=warn_once,
-                                          commits=spend.git_commits, redact=args.redact)
+                                          commits=spend.git_commits, redact=args.redact,
+                                          spin=spend.spin_windows(model, snap),
+                                          spin_gaps=spend.spin_gaps(model, snap))
     refresh = args.refresh if args.refresh is not None else cfg.get("refresh_seconds", 300)
     return {"model": model, "refresh": refresh, "configured": cfg.get("language")}
 

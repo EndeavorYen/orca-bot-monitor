@@ -115,17 +115,29 @@ def item_numbers(text):
 
 # --- events ----------------------------------------------------------------
 
+# Link kinds that give the owner something to check (design manager-view §3.2).
+EVIDENCE_KINDS = ("pr", "url", "file")
+
+
 def compact_event(ev):
     """Keep only what the rules need from one `bot item show` event."""
     actor = ev.get("actor") or {}
     data = ev.get("data") or {}
     text = data.get("text") or data.get("note") or data.get("description") or ""
-    return {
+    out = {
         "id": ev.get("id"), "kind": ev.get("kind"), "at": ev.get("at") or 0,
         "actor": actor.get("kind") or "", "why": actor.get("why") or "",
         "to": data.get("to"), "from": data.get("from"), "cause": data.get("cause"),
         "answers": data.get("answers"), "text": text,
     }
+    # `linked` (and `made`) events list what they added as "kind:ref" strings. PR, URL and
+    # file links carry no time of their own, so this is the only place to learn it.
+    added = data.get("links")
+    links = [s for s in added if isinstance(s, str) and s.partition(":")[0] in EVIDENCE_KINDS] \
+        if isinstance(added, list) else []
+    if links:
+        out["links"] = links
+    return out
 
 
 def is_owner(ev):

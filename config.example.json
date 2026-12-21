@@ -27,6 +27,7 @@
   "bot_aliases": {"Lyra": ["LY"]},
   "humans": [],
   "event_cache": "out/.event-cache.json",
+  "closed_events_per_build": 24,
   "usage": {
     "enabled": true,
     "periods_days": [7, 30],

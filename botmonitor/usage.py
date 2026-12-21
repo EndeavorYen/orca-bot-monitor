@@ -486,9 +486,10 @@ def read_logs(ucfg, now, horizon, cache, deadline):
 
 def public_dispatches(snap):
     """Dispatches the public `bot item list` output links to items: {ctx: {...}}, plus a count with no window."""
+    from .source import all_items
     out, no_window = {}, 0
-    for bot_id, items in (snap.get("items") or {}).items():
-        for item in items or []:
+    for bot_id in (snap.get("items") or {}):
+        for item in all_items(snap, bot_id):
             for link in item.get("links") or []:
                 if link.get("kind") != "dispatch" or not isinstance(link.get("ref"), str):
                     continue
@@ -1069,17 +1070,19 @@ def build(snap, cfg, now=None, run=None, keep=None):
     if keep is not None:
         keep.update(messages=messages, assigned=assigned, dispatches=dispatches)
     prices = cfg.get("prices")
-    # The public task list reaches back only CLOSED_ITEM_DAYS; a longer period has dispatches
-    # nobody lists unless the internal dispatch table was read.
+    # The task list the snapshot holds reaches back only so far (CLOSED_ITEM_DAYS, or further when
+    # the collector paged older closed tasks); a longer period has dispatches nobody lists unless
+    # the internal dispatch table was read.
     from .source import CLOSED_ITEM_DAYS
+    listed_days = snap.get("closed_item_days") or CLOSED_ITEM_DAYS
     internal_dispatches = internal["status"] in ("ok", "partial") and "dispatch_contexts" in tables \
         and "bot_work" in tables if ucfg.get("orca_internal") is True else False
 
     def gaps(days):
         out = []
-        if days > CLOSED_ITEM_DAYS and not internal_dispatches:
-            out.append({"code": GAP_OLD_DISPATCHES, "note": GAP_NOTES[GAP_OLD_DISPATCHES].format(days=CLOSED_ITEM_DAYS),
-                        "listed_since": now - CLOSED_ITEM_DAYS * DAY_MS})
+        if days > listed_days and not internal_dispatches:
+            out.append({"code": GAP_OLD_DISPATCHES, "note": GAP_NOTES[GAP_OLD_DISPATCHES].format(days=listed_days),
+                        "listed_since": now - listed_days * DAY_MS})
         no_end = sum(1 for start in unreliable if start >= now - days * DAY_MS)
         if internal_dispatches and no_end:
             out.append({"code": GAP_NO_END, "note": GAP_NOTES[GAP_NO_END], "dispatches": no_end})
