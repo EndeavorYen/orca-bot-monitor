@@ -87,12 +87,12 @@ class CardTest(unittest.TestCase):
         # The button says it copies a view command; both messages say it only shows the item.
         cases = (("en", "View item: copy view command",
                   "Copied orca bot item show 7. It only shows task 7 in the terminal and does not answer it. "
-                  "Answer on the item in Orca.",
+                  "Answer in Orca.",
                   "Could not copy. It only shows task 7 in the terminal and does not answer it. "
-                  "Answer on the item in Orca. Command: orca bot item show 7"),
+                  "Answer in Orca. Command: orca bot item show 7"),
                  ("zh-TW", "查看工作：複製查看指令",
-                  "已複製 orca bot item show 7。它只會在終端機顯示工作 7，不會回答它。要回答請到 Orca 裡這個工作上。",
-                  "無法自動複製。它只會在終端機顯示工作 7，不會回答它。要回答請到 Orca 裡這個工作上。指令：orca bot item show 7"))
+                  "已複製 orca bot item show 7。它只會在終端機顯示工作 7，不會回答它。要回答請回到 Orca。",
+                  "無法自動複製。它只會在終端機顯示工作 7，不會回答它。要回答請回到 Orca。指令：orca bot item show 7"))
         for lang, label, copied, failed in cases:
             page = inbox(page_for(s, lang=lang))
             self.assertIn('<span class="why">LRU or TTL?</span>', page)
@@ -139,10 +139,10 @@ class CardTest(unittest.TestCase):
 
     def test_three_verbs(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for verb in ("Nudge: copy message command", "Unblock: copy message command", "View item: copy view command"):
+        for verb in ("Nudge: copy message command", "Unblock: copy message command", "Open chat: copy open command"):
             self.assertIn(verb, page)
         zh = inbox(render_page(analyze(load_demo(), cfg()), lang="zh-TW"))
-        for verb in ("催一下：複製訊息指令", "解除卡住：複製訊息指令", "查看工作：複製查看指令"):
+        for verb in ("催一下：複製訊息指令", "解除卡住：複製訊息指令", "打開對話：複製開啟指令"):
             self.assertIn(verb, zh)
         self.assertNotIn("解開", zh)
         for word in ("Answer", "回答"):  # no button promises an answer: none of them can make one
@@ -500,7 +500,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 page.goto(f"http://127.0.0.1:{port}/en/")
                 page.click("#sec-done > summary")
                 page.click("#sec-team > summary")  # the team is open by default; the reader closes it
-                q = 'button[data-copy="orca bot item show 127"]'  # the question card stays after the next read
+                q = 'button[data-copy="orca bot chats open demo-chat-127 --bot Vega --focus"]'  # the question card stays after the next read
                 page.focus(q)
                 page.keyboard.press("Enter")
                 page.locator(".act-card", has=page.locator(q)).locator(".copied").wait_for(state="visible", timeout=3000)
@@ -515,7 +515,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 self.assertTrue(page.evaluate("document.getElementById('sec-done').open"))
                 self.assertFalse(page.evaluate("document.getElementById('sec-team').open"))
                 self.assertTrue(page.locator(".act-card", has=page.locator(q)).locator(".copied").is_visible())
-                self.assertEqual(page.evaluate("document.activeElement.getAttribute('data-copy')"), "orca bot item show 127")
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('data-copy')"), "orca bot chats open demo-chat-127 --bot Vega --focus")
                 # The server stops answering: the answer and the cards fade.
                 server.shutdown()
                 server.server_close()

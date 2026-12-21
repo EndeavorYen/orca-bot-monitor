@@ -12,8 +12,9 @@ export interface InboxCard {
   since: number
   link: string | null
   /** What the card's one button really does; older monitors do not send it. `copy_view` only shows the item,
-   *  `copy_message` is a command that messages the bot (the owner fills in `<your message>`). */
-  action?: 'open_link' | 'copy_view' | 'copy_message' | 'none'
+   *  `copy_chat` opens the chat that owns the item in Orca (it answers nothing), `copy_message` is a command that
+   *  messages the bot (the owner fills in `<your message>`). */
+  action?: 'open_link' | 'copy_chat' | 'copy_view' | 'copy_message' | 'none'
   /** The command to select and run, for `copy_view` and `copy_message`; null otherwise. */
   command: string | null
 }

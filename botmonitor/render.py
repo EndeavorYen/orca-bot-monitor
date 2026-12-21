@@ -189,11 +189,15 @@ REASON_MAX = 200
 # command the owner runs (or edits first). Orca has no command that answers a Needs-you item as the owner
 # (`bot item comment` speaks as the bot; the answer is made on the item in Orca), so "answer" is only a view.
 #   open_link     opens the PR / page linked to the item
+#   copy_chat     copies `orca bot chats open <chat id> --bot NAME --focus`: Orca's own UI opens the chat that owns
+#                 the item, where the owner writes the answer; the command itself answers nothing
 #   copy_view     copies `orca bot item show N`: it only shows the item
 #   copy_message  copies `orca orchestration send --to bot:NAME --item N ...` with a placeholder body the owner
 #                 must replace; the unquoted `<your message>` is a shell error, so running it as is sends nothing
 #   none          nothing to open or copy (redacted page, no usable task number)
 VIEW_COMMAND = "orca bot item show {n}"
+CHAT_COMMAND = "orca bot chats open {chat} --bot {bot} --focus"
+CHAT_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._:-]{0,127}")
 MESSAGE_PLACEHOLDER = "<your message>"
 MESSAGE_COMMAND = ('orca orchestration send --to bot:{bot} --item {n} --type question --subject "About task {n}" --body '
                    + MESSAGE_PLACEHOLDER)
@@ -254,13 +258,19 @@ def item_number(value):
 def card_action(sig, redacted):
     """What the card's one button does, in no language: ``(type, command)``, type as described above.
 
-    A nudge or an unblock is a message to the bot that owns the item, so those cards copy the message command
-    first and keep their link as a second, plain link; an answer opens the link, else shows the item."""
+    A nudge or an unblock is a message to the bot that owns the item; a question is answered in the chat that
+    owns it. Those cards copy that command first and keep their link as a second, plain link. Without what the
+    command needs (a task number, a chat id, a plain bot name) the card opens its link, else shows the item."""
     if redacted:
         return "none", None
     n = item_number(sig.get("number"))
     bot = sig.get("bot")
-    if sig["kind"] != "needs_you" and n is not None and isinstance(bot, str) and BOT_NAME_RE.fullmatch(bot):
+    bot_ok = isinstance(bot, str) and BOT_NAME_RE.fullmatch(bot) is not None
+    chat = sig.get("chat")
+    if sig["kind"] == "needs_you":
+        if bot_ok and isinstance(chat, str) and CHAT_ID_RE.fullmatch(chat):
+            return "copy_chat", CHAT_COMMAND.format(chat=chat, bot=bot)
+    elif n is not None and bot_ok:
         return "copy_message", MESSAGE_COMMAND.format(bot=bot, n=n)
     if sig.get("link"):
         return "open_link", None
@@ -279,6 +289,10 @@ def action_text(sig, t, redacted):
         hint = t["act_hint_link"].format(w=w)
         return {"type": typ, "command": cmd, "word": t["act_link"], "label": t["act_link"] + " →",
                 "aria": t["act_aria_link"].format(w=w), "tip": hint, "hint": hint}
+    if typ == "copy_chat":
+        hint = t["act_hint_chat"].format(w=w)
+        return {"type": typ, "command": cmd, "word": t["act_open_chat"], "label": t["act_copy_chat"],
+                "aria": t["act_aria_chat"].format(w=w), "tip": hint, "hint": hint}
     if typ == "copy_view":
         hint = t["act_hint_view"].format(w=w)
         return {"type": typ, "command": cmd, "word": t["act_view"], "label": t["act_copy_view"],
@@ -309,8 +323,8 @@ def verb_button(sig, t, redacted):
 
 
 def alt_link(sig, t, redacted):
-    """A nudge or unblock card copies a message command, so its PR or page link stays one plain link under the reason."""
-    if redacted or not sig.get("link") or card_action(sig, redacted)[0] != "copy_message":
+    """A card that copies a command keeps its PR or page link as one plain link under the reason."""
+    if redacted or not sig.get("link") or card_action(sig, redacted)[0] not in ("copy_message", "copy_chat"):
         return ""
     w = sig["ref"]
     return (f'<a class="act-link" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'

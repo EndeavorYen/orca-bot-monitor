@@ -20,7 +20,7 @@ from unittest import mock
 from botmonitor import render
 from botmonitor.analyze import analyze
 from botmonitor.i18n import LANGUAGES, STRINGS, localize, strings
-from botmonitor.render import (BOT_NAME_RE, MESSAGE_PLACEHOLDER, action_text, alt_link, card_action, inbox_view,
+from botmonitor.render import (BOT_NAME_RE, CHAT_ID_RE, MESSAGE_PLACEHOLDER, action_text, alt_link, card_action, inbox_view,
                                render_page, verb_button)
 from botmonitor.source import load_demo
 from tests.helpers import cfg
@@ -28,8 +28,10 @@ from tests.helpers import cfg
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINK = "https://example.test/acme/web/pull/7"
 WORD = {"needs_you": "act_view", "decided_idle": "act_nudge", "mutual_wait": "act_unblock"}
+CHAT = "demo-chat-127"  # a made-up chat id (the demo's question card has it)
 # Keys the buttons use; every one must exist, with the same placeholders, in both languages.
-ACTION_KEYS = ("act_view", "act_nudge", "act_unblock", "act_link", "act_copy_view", "act_copy_msg", "act_aria_link",
+ACTION_KEYS = ("act_view", "act_nudge", "act_unblock", "act_link", "act_open_chat", "act_copy_chat", "act_aria_chat",
+               "act_hint_chat", "act_copy_view", "act_copy_msg", "act_aria_link",
                "act_aria_view", "act_aria_msg", "act_hint_link", "act_hint_view", "act_hint_msg", "verb_hidden",
                "copied", "copy_failed")
 
@@ -40,7 +42,9 @@ def demo_sig(kind):
     return copy.deepcopy(next(s for s in model["act"] if s["kind"] == kind))
 
 
-def expected_type(kind, link, bot_ok, n_ok):
+def expected_type(kind, link, bot_ok, n_ok, chat_ok):
+    if kind == "needs_you" and chat_ok and bot_ok:
+        return "copy_chat"
     if kind != "needs_you" and n_ok and bot_ok:
         return "copy_message"
     if link:
@@ -54,20 +58,28 @@ def attr(markup, name):
 
 
 class LabelMatchesBehaviourTest(unittest.TestCase):
-    def check(self, kind, lang, link, bot, number):
+    def check(self, kind, lang, link, bot, number, chat=None):
         t = strings(lang)
         sig = demo_sig(kind)
-        sig.update(link=link, bot=bot, number=number)
+        sig.update(link=link, bot=bot, number=number, chat=chat)
         bot_ok = bool(BOT_NAME_RE.fullmatch(bot))
         n_ok = render.item_number(number) is not None
-        want = expected_type(kind, link, bot_ok, n_ok)
-        where = (kind, lang, link, bot, number)
+        chat_ok = isinstance(chat, str) and CHAT_ID_RE.fullmatch(chat) is not None
+        want = expected_type(kind, link, bot_ok, n_ok, chat_ok)
+        where = (kind, lang, link, bot, number, chat)
         self.assertEqual(card_action(sig, False)[0], want, where)
         button = verb_button(sig, t, False)
         extra = alt_link(sig, t, False)
         text = re.sub(r"<[^>]+>", "", button)
         work = sig["ref"]
-        if want == "copy_view":
+        if want == "copy_chat":
+            self.assertEqual(text, t["act_copy_chat"], where)
+            self.assertEqual(attr(button, "data-copy"), f"orca bot chats open {chat} --bot {bot} --focus", where)
+            self.assertEqual(attr(button, "data-action"), "copy_chat")
+            self.assertIn(t["act_hint_chat"].format(w=work), attr(button, "data-copied"), where)
+            self.assertIn(attr(button, "data-copy"), attr(button, "data-copied"), where)
+            self.assertEqual(attr(extra, "href"), link) if link else self.assertEqual(extra, "")
+        elif want == "copy_view":
             self.assertEqual(text, t["act_copy_view"], where)
             self.assertEqual(attr(button, "data-copy"), f"orca bot item show {render.item_number(number)}", where)
             self.assertEqual(attr(button, "data-action"), "copy_view")
@@ -108,7 +120,8 @@ class LabelMatchesBehaviourTest(unittest.TestCase):
                 for link in (None, LINK):
                     for bot in ("Rigel", "Not a name", "-x", "a;b"):
                         for number in (7, "12", None, True, 0):
-                            self.check(kind, lang, link, bot, number)
+                            for chat in (None, CHAT, "bad id; rm", ""):
+                                self.check(kind, lang, link, bot, number, chat)
 
     def test_redacted_cards_have_no_action(self):
         for kind in WORD:
@@ -130,7 +143,7 @@ class LabelMatchesBehaviourTest(unittest.TestCase):
             main = page[page.index('<main id="inbox">'):page.index("</main>")]
             labels = re.findall(r'<button type="button" class="go copy"[^>]*>([^<]*)</button>', main)
             self.assertEqual(labels, [t["act_copy_msg"].format(verb=t["act_nudge"]),
-                                      t["act_copy_msg"].format(verb=t["act_unblock"]), t["act_copy_view"]], lang)
+                                      t["act_copy_msg"].format(verb=t["act_unblock"]), t["act_copy_chat"]], lang)
             self.assertEqual(main.count('class="go'), 3)
 
     def test_json_action_matches_the_command(self):
@@ -143,16 +156,20 @@ class LabelMatchesBehaviourTest(unittest.TestCase):
                 local = render.action_items(localize(model, strings(lang)))[i]
                 a = action_text(local, strings(lang), False)
                 self.assertEqual((text["verb"], text["action_label"], text["action_hint"]), (a["word"], a["label"], a["hint"]))
-        self.assertEqual([c["action"] for c in view["cards"]], ["copy_message", "copy_message", "copy_view"])
+        self.assertEqual([c["action"] for c in view["cards"]], ["copy_message", "copy_message", "copy_chat"])
 
-    def test_json_with_a_link_opens_it_for_an_answer_and_copies_a_message_for_a_nudge(self):
+    def test_json_with_a_link_keeps_the_command_and_adds_the_link(self):
         model = analyze(load_demo(), cfg())
         for s in model["act"]:
             s["link"] = LINK
         view = inbox_view(model)
         self.assertEqual({c["kind"]: (c["action"], c["link"]) for c in view["cards"]},
                          {"decided_idle": ("copy_message", LINK), "mutual_wait": ("copy_message", LINK),
-                          "needs_you": ("open_link", LINK)})
+                          "needs_you": ("copy_chat", LINK)})
+        for s in model["act"]:  # no chat id (an older Orca) or a bad one: the question opens its link
+            s["chat"] = None
+        view = inbox_view(model)
+        self.assertEqual({c["kind"]: c["action"] for c in view["cards"]}["needs_you"], "open_link")
         for c in view["cards"]:
             self.assertEqual(c["command"] is None, c["action"] == "open_link")
 
@@ -165,15 +182,26 @@ class CommandsAreHonestTest(unittest.TestCase):
         found = {c["command"] for c in inbox_view(model)["cards"] if c["command"]}
         for kind in WORD:
             for bot in ("Rigel", "a.b-c_9"):
-                found.add(card_action({**demo_sig(kind), "bot": bot}, False)[1])
+                found.add(card_action({**demo_sig(kind), "bot": bot, "chat": CHAT}, False)[1])
+        found.add(card_action({**demo_sig("needs_you"), "chat": None, "link": None}, False)[1])  # the view fallback
         return sorted(found)
 
-    def test_only_two_commands_exist_and_neither_carries_an_answer(self):
-        for cmd in self.commands():
+    def test_only_three_commands_exist_and_none_carries_an_answer(self):
+        commands = self.commands()
+        kinds = {" ".join(c.split()[:3]).replace("orca orchestration send", "orca orchestration") for c in commands}
+        self.assertEqual(kinds, {"orca bot item", "orca bot chats", "orca orchestration"})
+        for cmd in commands:
             tokens = shlex.split(cmd, posix=True)
             if tokens[:4] == ["orca", "bot", "item", "show"]:
                 self.assertEqual(len(tokens), 5, cmd)
                 self.assertTrue(tokens[4].isdigit(), cmd)
+                continue
+            if tokens[:4] == ["orca", "bot", "chats", "open"]:  # Orca's own UI opens a chat: no text, no write
+                self.assertEqual(len(tokens), 8, cmd)
+                self.assertRegex(tokens[4], CHAT_ID_RE.pattern)
+                self.assertEqual(tokens[5], "--bot")
+                self.assertRegex(tokens[6], BOT_NAME_RE.pattern)
+                self.assertEqual(tokens[7], "--focus")
                 continue
             self.assertEqual(tokens[:3], ["orca", "orchestration", "send"], cmd)
             # The body is the placeholder, unquoted: the shell refuses it, so running the command as copied sends nothing.
@@ -208,7 +236,7 @@ class CommandsAreHonestTest(unittest.TestCase):
     def test_a_task_number_is_a_positive_whole_number_in_every_command(self):
         for n in ("12abc", 1.5, True, 0, -3, "", None, "１２", "7; id"):
             for kind in WORD:
-                self.assertEqual(card_action({**demo_sig(kind), "number": n, "link": None}, False), ("none", None), repr(n))
+                self.assertEqual(card_action({**demo_sig(kind), "number": n, "link": None, "chat": None}, False), ("none", None), repr(n))
 
 
 class MonitorStaysReadOnlyTest(unittest.TestCase):

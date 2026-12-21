@@ -103,13 +103,14 @@ export function actionOf(card: InboxCard): NonNullable<InboxCard['action']> {
 }
 
 /** The action says what it does, and the plugin does none of it: a link opens a page, a command is shown to
- *  select and run (Orca cannot copy with a click). A nudge or unblock is a command that messages the bot, so the
- *  owner fills in `<your message>`; its link stays as a second, plain button. */
+ *  select and run (Orca cannot copy with a click). A question's command opens the chat that owns it and answers
+ *  nothing; a nudge or unblock's command messages the bot, so the owner fills in `<your message>`. The link of a
+ *  card with a command stays as a second, plain button. */
 function Action({ card, text }: { card: InboxCard; text: InboxCardText }) {
   const t = UI[read(lang)]
   const action = actionOf(card)
-  const command = action === 'copy_view' || action === 'copy_message' ? card.command : null
-  const link = action === 'open_link' || action === 'copy_message' ? webLink(card.link) : null
+  const command = action === 'copy_view' || action === 'copy_chat' || action === 'copy_message' ? card.command : null
+  const link = action === 'copy_view' || action === 'none' ? null : webLink(card.link)
   if (!link && !command) return <Badge>{text.verb}</Badge>
   return (
     <Stack gap="xs">
@@ -700,7 +701,7 @@ function InboxView() {
         <Heading level={1}>{text.answer}</Heading>
         <Text size="sm">{text.sub}</Text>
       </Box>
-      {r.inbox.cards.some((c) => actionOf(c) === 'copy_view' || actionOf(c) === 'copy_message') ? (
+      {r.inbox.cards.some((c) => ['copy_view', 'copy_chat', 'copy_message'].includes(actionOf(c))) ? (
         <Text size="xs" muted>
           {t.copyHint}
         </Text>

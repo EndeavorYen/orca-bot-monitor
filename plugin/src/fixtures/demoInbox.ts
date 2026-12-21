@@ -35,8 +35,8 @@ export const demoInbox: Inbox = {
       "target": null,
       "since": 1773142200000,
       "link": null,
-      "action": "copy_view",
-      "command": "orca bot item show 127"
+      "action": "copy_chat",
+      "command": "orca bot chats open demo-chat-127 --bot Vega --focus"
     }
   ],
   "attention": [
@@ -174,9 +174,9 @@ export const demoInbox: Inbox = {
           "ref": "task 127",
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
-          "verb": "View item",
-          "action_label": "View item: copy view command",
-          "action_hint": "It only shows task 127 in the terminal and does not answer it. Answer on the item in Orca."
+          "verb": "Open chat",
+          "action_label": "Open chat: copy open command",
+          "action_hint": "It opens the chat that owns task 127 in Orca and moves Orca to it. It does not answer: write your answer there."
         }
       ],
       "sections": {
@@ -323,9 +323,9 @@ export const demoInbox: Inbox = {
           "ref": "工作 127",
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
-          "verb": "查看工作",
-          "action_label": "查看工作：複製查看指令",
-          "action_hint": "它只會在終端機顯示工作 127，不會回答它。要回答請到 Orca 裡這個工作上。"
+          "verb": "打開對話",
+          "action_label": "打開對話：複製開啟指令",
+          "action_hint": "它會在 Orca 打開負責工作 127的對話並切換過去；它本身不會回答，請在那裡寫下你的答案。"
         }
       ],
       "sections": {

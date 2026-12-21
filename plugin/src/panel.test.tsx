@@ -331,8 +331,8 @@ test('the panel asks the worker whether the data is demo', async () => {
 
 const WRITE_CALLS = /^(terminal\.|agent\.|commands\.|workspace\.|editor\.|automation\.|clipboard)/
 const LABEL = {
-  'en-US': { copy_view: 'View item: select this command, then run it in a terminal', copy_message: ['Nudge', 'Unblock'], open: 'Open link' },
-  'zh-TW': { copy_view: '查看工作：選取這行指令，貼到終端機執行', copy_message: ['催一下', '解除卡住'], open: '打開連結' }
+  'en-US': { copy_chat: 'Open chat', copy_view: 'View item', copy_message: ['Nudge', 'Unblock'], open: 'Open link' },
+  'zh-TW': { copy_chat: '打開對話', copy_view: '查看工作', copy_message: ['催一下', '解除卡住'], open: '打開連結' }
 } as const
 
 for (const locale of ['en-US', 'zh-TW'] as const) {
@@ -347,10 +347,11 @@ for (const locale of ['en-US', 'zh-TW'] as const) {
       assert.equal(panel.actionOf(card), card.action)
       assert.ok(card.command && tree.includes(escaped(card.command)), `${i}: ${tree}`)
       assert.ok(text.action_hint && tree.includes(text.action_hint), `${i}: the hint says what the command does`)
-      if (card.action === 'copy_view') {
-        assert.match(card.command as string, /^orca bot item show \d+$/)
-        assert.ok(tree.includes(LABEL[locale].copy_view), tree)
-        assert.equal(text.verb, lang === 'zh-TW' ? '查看工作' : 'View item')
+      if (card.action === 'copy_chat') {
+        assert.match(card.command as string, /^orca bot chats open [A-Za-z0-9._:-]+ --bot [A-Za-z0-9._-]+ --focus$/)
+        assert.equal(text.verb, LABEL[locale].copy_chat)
+        assert.ok(tree.includes(locale === 'zh-TW' ? `${text.verb}：選取這行指令，貼到終端機執行` : `${text.verb}: select this command, then run it in a terminal`), tree)
+        assert.ok(/not answer|不會回答/.test(text.action_hint ?? ''), 'the hint says it answers nothing')
       } else {
         assert.equal(card.action, 'copy_message')
         assert.match(card.command as string, /^orca orchestration send --to bot:[A-Za-z0-9._-]+ --item \d+ --type question --subject "About task \d+" --body <your message>$/)
@@ -372,9 +373,9 @@ for (const locale of ['en-US', 'zh-TW'] as const) {
     const host = mockHost({ settings: { language: 'auto' }, requests: { 'inbox.get': () => ({ ...ok, inbox }) } })
     const view = await mount(panel, { host, locale })
     await view.settled()
-    // The answer card opens its link and shows no command; a nudge or unblock keeps its command and adds the link.
+    // A card with no chat to open (an older Orca) opens its link and shows no command; the others keep their command.
     const tree = dump(view)
-    assert.ok(!tree.includes('orca bot item show 127'), 'an open_link card shows no command')
+    assert.ok(!tree.includes('orca bot chats open'), 'an open_link card shows no command')
     assert.equal(tree.split(`"children":["${LABEL[locale].open}"]`).length - 1, 3, tree)
     for (let i = 0; i < 3; i++) await view.press({ text: LABEL[locale].open })
     assert.equal(host.callsOf('shell.openExternal').length, 3)
