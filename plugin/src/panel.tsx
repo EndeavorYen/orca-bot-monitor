@@ -29,7 +29,7 @@ import {
   type PanelContext
 } from 'orca'
 import type { FullPage, Inbox, InboxCard, InboxCardText, InboxResult, Lang, Spend, SpendResult, TeamState } from './protocol'
-import { ageInReason, clock, errorHint, fill, langFor, repeats, SETTINGS_PATH, statementPage, UI, webLink } from './text'
+import { ageInReason, clock, errorHint, fill, langFor, repeats, SETTINGS_PATH, statementPage, UI, webLink, worthLink } from './text'
 
 export { langFor } from './text'
 
@@ -412,8 +412,10 @@ function SpendFooter({ r }: { r: SpendResult | null }) {
   )
 }
 
-/** The headline, the four key numbers and the things worth a look, as monitor.py words them. */
-function SpendNumbers({ spend, pending }: { spend: Spend; pending: boolean }) {
+/** The headline, the four key numbers and the things worth a look, as monitor.py words them.
+ *  The first screen answers "how much, and is anything worth a look": headline, the worth-a-look
+ *  count and the way to the full statement come before the key numbers and the cards. */
+function SpendNumbers({ spend, pending, page }: { spend: Spend; pending: boolean; page: FullPage | undefined }) {
   const l = read(lang)
   const t = UI[l]
   const text = spend.text[l]
@@ -437,7 +439,11 @@ function SpendNumbers({ spend, pending }: { spend: Spend; pending: boolean }) {
             {w}
           </Text>
         ))}
+        <Text size="sm" weight="medium">
+          {text.worth_head}
+        </Text>
       </Box>
+      <StatementAction page={page} label={t.statementOpen} />
       <Stack gap="xs">
         {text.kpis.map((k, i) => (
           <Box border radius="sm" padding="sm" direction="column" gap="none">
@@ -463,7 +469,7 @@ function SpendNumbers({ spend, pending }: { spend: Spend; pending: boolean }) {
             {text.worth_sub}
           </Text>
         ) : null}
-        {text.worth.map((w) => (
+        {text.worth.map((w, i) => (
           <Box border radius="sm" padding="sm" direction="column" gap="xs">
             <Row gap="xs" align="center" wrap>
               <Badge tone="neutral">{w.label}</Badge>
@@ -478,14 +484,17 @@ function SpendNumbers({ spend, pending }: { spend: Spend; pending: boolean }) {
             </Text>
             {w.work ? <Text size="sm">{w.work}</Text> : null}
             {w.evidence.length ? (
-              <List label={w.label}>
-                {w.evidence.map((x) => (
-                  <ListItem>
-                    <Text size="xs">{x}</Text>
-                  </ListItem>
-                ))}
-              </List>
+              <Collapsible title={fill(t.evidence, { n: String(w.evidence.length) })}>
+                <List label={w.label}>
+                  {w.evidence.map((x) => (
+                    <ListItem>
+                      <Text size="xs">{x}</Text>
+                    </ListItem>
+                  ))}
+                </List>
+              </Collapsible>
             ) : null}
+            <WorthLink page={page} period={spend.period} anchor={spend.worth[i]?.anchor ?? ''} />
           </Box>
         ))}
         {text.not_evaluated.length ? (
@@ -502,6 +511,22 @@ function SpendNumbers({ spend, pending }: { spend: Spend; pending: boolean }) {
         ) : null}
       </Stack>
     </Stack>
+  )
+}
+
+/** "View in statement" on a worth-a-look card: that card in the served statement. Only a web
+ *  address can be opened from Orca; without one the tab's statement action says where to look. */
+function WorthLink({ page, period, anchor }: { page: FullPage | undefined; period: string | null; anchor: string }) {
+  const l = read(lang)
+  const t = UI[l]
+  const url = worthLink(page, l, period, anchor)
+  if (!url) return null
+  return (
+    <Row>
+      <Button icon="open-external" variant="ghost" size="sm" tooltip={t.worthViewHint} onPress={() => shell.openExternal(url)}>
+        {t.worthView}
+      </Button>
+    </Row>
   )
 }
 
@@ -528,7 +553,7 @@ export function SpendView() {
       <Stack gap="md">
         <Callout tone="danger" title={t.spendErrorTitle} icon="error">
           <Stack gap="sm">
-            <Text size="sm">{errorHint(r.error, l)}</Text>
+            <Text size="sm">{errorHint(r.error, l, true)}</Text>
             <Row>
               <Button icon="refresh" size="sm" onPress={() => loadSpend(true)} disabled={read(spendBusy)}>
                 {t.retry}
@@ -592,8 +617,7 @@ export function SpendView() {
           </Stack>
         </Callout>
       ) : null}
-      <SpendNumbers spend={r.spend} pending={pending} />
-      <StatementAction page={r.page} label={t.statementOpen} />
+      <SpendNumbers spend={r.spend} pending={pending} page={r.page} />
       <SpendFooter r={r} />
     </Stack>
   )

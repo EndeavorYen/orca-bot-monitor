@@ -64,16 +64,21 @@ class PanelWithoutSpendTest(unittest.TestCase):
     """The default inbox (spend off): the section is there, with no number, only the way to the statement."""
 
     def test_every_panel_links_to_the_statement_and_shows_no_number(self):
-        files = run_static()
+        files, statements = run_static(), run_static("--spend")
         for name, href, heading in (("index.html", "spend.html", "Spend and output (7 days)"),
                                     ("index.zh-TW.html", "spend.zh-TW.html", "花費與產出（7 天）")):
             page = files[name]
+            statement_page = statements[href]
             self.assertIsNone(spend_data(page), name)
             self.assertNotIn("panel_spend.js", page)
             for bot in ("Atlas", "Mira", "Nova"):
                 section = panel_of(page, bot).split('<section class="bp-spend"', 1)[1]
                 self.assertIn(heading, section)
-                self.assertIn(f'<a class="linkbtn" href="{href}">', section)
+                # The link lands on this bot's row of the statement, not on its top.
+                link = f"{href}?period=7d#bot-7-{bot}"
+                self.assertIn(f'<a class="linkbtn" href="{link}">', section)
+                self.assertIn(f'<tr id="bot-7-{bot}">', statement_page, (name, bot))
+                self.assertIn(bot, plain(section.split("</h3>", 1)[1]))
                 body = section.split("</h3>", 1)[1].split("</section>", 1)[0]
                 self.assertNotRegex(plain(body), r"\d")
                 self.assertIsNone(MONEY.search(plain(body)), (name, bot))
@@ -81,7 +86,7 @@ class PanelWithoutSpendTest(unittest.TestCase):
     def test_live_inbox_links_to_the_served_statement(self):
         built = monitor.build_model(demo_args())
         page = monitor.render_for(built, "en", demo=True, live={"poll": 10, "ttl": 30})
-        self.assertIn('<p class="bp-spend-more"><a class="linkbtn" href="spend">', page)
+        self.assertIn('<p class="bp-spend-more"><a class="linkbtn" href="spend?period=7d#bot-7-Atlas">', page)
         self.assertIsNone(spend_data(page))
 
 
@@ -115,6 +120,8 @@ class PanelWithSpendTest(unittest.TestCase):
                 self.assertIn(f'id="{href.split("#", 1)[1]}"', statement_page, (bot, href))
         # Two flags for Mira, none for Nova; the full statement is always one click away.
         self.assertEqual(data["Mira"].count('class="bp-card"'), 2)
+        self.assertIn("<dt>Worth a look (2)</dt>", data["Mira"])
+        self.assertIn("<dt>Worth a look</dt>", data["Nova"])
         self.assertIn("Nothing worth a look for this bot", data["Nova"])
         for html in data.values():
             self.assertIn('<a class="linkbtn" href="spend.html">Full spend statement →</a>', html)
@@ -124,7 +131,7 @@ class PanelWithSpendTest(unittest.TestCase):
         joined = "".join(data.values())
         self.assertIn("以 API 價格估算，不是帳單", joined)
         self.assertIn('href="spend.zh-TW.html?period=7d#look-7-1"', joined)
-        self.assertIn("$15.96 ＋ 28k token 未定價", joined)            # Juno: unpriced named, not dropped
+        self.assertIn("$15.96 + 28k token 未定價", joined)            # Juno: unpriced named, not dropped
 
     def test_redacted_panel_has_no_title(self):
         files = run_static("--spend", "--redact")
@@ -138,7 +145,7 @@ class PanelStatesTest(unittest.TestCase):
         return statement.panel_spend(pm, bot, lang, "spend.html")
 
     def test_error_waiting_and_off_show_the_state_and_no_number(self):
-        for status, word in (("error", "could not be built"), ("waiting", "Reading token logs"), ("off", "Token reading is off")):
+        for status, word in (("error", "could not be built"), ("waiting", "still being read"), ("off", "Token reading is off")):
             pm = {**statement.waiting_model(), "status": status}
             html = self.section(pm)
             self.assertIn('class="bp-spend-state" role="status"', html)
@@ -280,7 +287,7 @@ class PanelStringsTest(unittest.TestCase):
         demo = statement.build_demo(load_demo())
         with mock.patch.object(Strings, "__getitem__", record):
             for lang in LANGUAGES:
-                for pm in (priced, tokens, uncovered, demo):
+                for pm in (priced, tokens, uncovered, demo, statement.waiting_model()):
                     for bot in list(pm["bots"].values()) + ["nobody"]:
                         statement.panel_spend(pm, bot, lang, "spend.html")
                     statement.json_view(pm)

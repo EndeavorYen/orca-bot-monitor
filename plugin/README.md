@@ -9,6 +9,7 @@ The orca-bot-monitor inbox inside Orca: does anything need you, and which item c
   - With **Demo data** on, the first line says "Demo data" and nothing is red or yellow, so made-up data never looks like a real alarm.
   - English or 繁體中文: it follows Orca's language, and the **Language** setting can pick one.
 - **Spend tab "Spend" / 「花費」** (second tab of the panel): the spend statement's headline, its four key numbers and the things worth a look, worded by `monitor.py`, plus a way to open the full statement in the browser.
+  - The first screen has the headline, the worth-a-look count and the open-statement button; each card's evidence is folded, and with a `--serve` address each card has **View in statement / 在週報看**, which opens that card in the statement.
   - It runs `python monitor.py --json --spend` only when the tab is shown (the panel remembers the last tab), with its own timeout (115 s) and its own 2-minute reuse. The inbox's own read stays `--json` and costs what it did before.
   - Still collecting: the numbers come under a "not final" note. An error, "waiting" or "off" shows the state and no numbers. Unpriced tokens are named, never shown as $0.
   - A `monitor.py` older than M-4 (no `spend` block, or no `--spend` flag) shows a message, not an error.

@@ -480,12 +480,19 @@ def _panel_history(b, model, t, clock):
     return f'<ul class="rows hist">{"".join(lis)}</ul>{note}{tail}'
 
 
-def _panel_spend(pid, t, spend, spend_href):
+def spend_bot_href(spend_href, name, days=7):
+    """This bot's row in the statement's ledger (``statement.bot_anchor``)."""
+    from urllib.parse import quote
+    return f"{spend_href}?period={days}d#bot-{days}-{quote(name, safe='')}"
+
+
+def _panel_spend(pid, name, t, spend, spend_href):
     """Spend and output, 7 days. Without the spend statement in this run (the inbox never reads spend),
     only the way there. With it (``monitor.py --spend``) an empty slot: the numbers wait in the page's
     spend data (``render_spend_data``) and go in when the panel opens, so the inbox itself carries no money."""
     if not spend:
-        return f'<p class="bp-spend-off">{e(t["panel_spend_off"])}</p><p class="bp-spend-more">{spend_link(t, spend_href, "linkbtn")}</p>'
+        return (f'<p class="bp-spend-off">{e(t["panel_spend_off"].format(bot=name))}</p><p class="bp-spend-more">'
+                f'<a class="linkbtn" href="{e(spend_bot_href(spend_href, name))}">{e(t["panel_spend_bot"].format(bot=name))} →</a></p>')
     return f'<div class="bp-spend-body" data-spend-slot="{pid}"></div>'
 
 
@@ -517,15 +524,16 @@ def render_panel(i, b, model, t, clock, spend=None, spend_href="spend.html"):
         f'<button type="button" class="bp-close" data-bp-close>{e(t["panel_close"])} ✕</button></div>'
         f'<p class="bp-stale" role="status">{e(t["panel_stale"])}</p>'
         f'<p class="bp-state"><span class="st st-{st}">{e(t["st_" + st])}</span> <span aria-hidden="true">·</span> {paused}{e(_clip_text(doing, TITLE_MAX))}</p>'
+        # Spend first after the state: "what did it cost, what did it deliver" without scrolling.
+        f'<section class="bp-spend" aria-labelledby="{pid}-m"><h3 id="{pid}-m"><span aria-hidden="true">💰</span> '
+        f'{e(t["panel_spend_h"].format(days=7))}</h3>{_panel_spend(pid, b["name"], t, spend, spend_href)}</section>'
         f'<section aria-labelledby="{pid}-s"><h3 id="{pid}-s"><span aria-hidden="true">🌀</span> {e(t["panel_spin_h"])}</h3>'
         f'{_panel_spin(b, model, t, clock)}</section>'
         f'<section aria-labelledby="{pid}-d"><h3 id="{pid}-d"><span aria-hidden="true">🧭</span> {e(t["panel_dir_h"])}</h3>'
         f'{_panel_direction(b, model, t)}</section>'
         f'<section aria-labelledby="{pid}-l"><h3 id="{pid}-l"><span aria-hidden="true">📜</span> '
         f'{e(t["panel_hist_h"].format(days=h.get("days", 14)))} <span class="sum">· {e(summary)}</span></h3>'
-        f'{_panel_history(b, model, t, clock)}</section>'
-        f'<section class="bp-spend" aria-labelledby="{pid}-m"><h3 id="{pid}-m"><span aria-hidden="true">💰</span> '
-        f'{e(t["panel_spend_h"].format(days=7))}</h3>{_panel_spend(pid, t, spend, spend_href)}</section></section>')
+        f'{_panel_history(b, model, t, clock)}</section></section>')
 
 
 def render_panels(model, t, clock, spend=None, spend_href="spend.html"):

@@ -159,3 +159,65 @@ test('a remembered spend tab reads spend when the panel opens', async () => {
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('the first screen has the headline, the worth-a-look count and the statement button', async () => {
+  const { view } = await open(spendOk(demoSpend, { kind: 'url', url: 'http://127.0.0.1:8765/' }), 'en-US', { language: 'en' })
+  await toSpend(view)
+  const tab = dump(view).split('≈ $154 spent, 34 delivered')[1]
+  const at = (needle: string) => tab.indexOf(needle)
+  assert.ok(at('"5 things worth a look"') > 0, tab)
+  assert.ok(at('"5 things worth a look"') < at('Open the full statement in the browser'), tab)
+  assert.ok(at('Open the full statement in the browser') < at('Cost per delivered task'), tab)
+  // The statement button is said once, near the top, not again at the bottom.
+  assert.equal(tab.split('Open the full statement in the browser').length - 1, 1)
+  await view.unmount()
+})
+
+test('evidence on a worth-a-look card is folded, with its count', async () => {
+  for (const [settings, word] of [[{ language: 'en' }, 'Evidence'], [{ language: 'zh-TW' }, '證據']] as const) {
+    const { view } = await open(spendOk(demoSpend), 'en-US', settings)
+    await toSpend(view)
+    const tree = dump(view)
+    const l = settings.language
+    for (const w of demoSpend.text[l].worth) {
+      if (!w.evidence.length) continue
+      const title = l === 'en' ? `${word} (${w.evidence.length})` : `${word}（${w.evidence.length}）`
+      assert.ok(tree.includes(`"type":"Collapsible","props":{"title":"${title}"}`), title)
+    }
+    assert.ok(!tree.includes('"defaultOpen":true'), tree)
+    await view.unmount()
+  }
+})
+
+test('each worth-a-look card opens its own card in the served statement', async () => {
+  const { view, host } = await open(spendOk(demoSpend, { kind: 'url', url: 'http://127.0.0.1:8765/en/' }), 'en-US', { language: 'en' })
+  await toSpend(view)
+  const tree = dump(view)
+  assert.equal(tree.split('"View in statement"').length - 1, demoSpend.worth.length, tree)
+  await view.press({ text: 'View in statement' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: `http://127.0.0.1:8765/en/spend?period=7d#${demoSpend.worth[0].anchor}` }])
+  await view.unmount()
+  // zh-TW wording, the Chinese statement.
+  const zh = await open(spendOk(demoSpend, { kind: 'url', url: 'http://127.0.0.1:8765/' }), 'en-US', { language: 'zh-TW' })
+  await toSpend(zh.view)
+  await zh.view.press({ text: '在週報看' })
+  assert.deepEqual(zh.host.callsOf('shell.openExternal'), [{ url: `http://127.0.0.1:8765/zh-TW/spend?period=7d#${demoSpend.worth[0].anchor}` }])
+  await zh.view.unmount()
+})
+
+test('without a web address there is no per-card link, only where to find the statement', async () => {
+  const { view } = await open(spendOk(demoSpend, { kind: 'file', path: 'C:\\demo\\out\\index.html' }), 'en-US', { language: 'en' })
+  await toSpend(view)
+  assert.ok(!dump(view).includes('View in statement'), dump(view))
+  assert.ok(dump(view).includes('spend.html'), dump(view))
+  await view.unmount()
+})
+
+test('a spend timeout names the spend command to run by hand', async () => {
+  for (const [language, phrase] of [['en', 'run python monitor.py --json --spend in a terminal'], ['zh-TW', '在終端機跑 python monitor.py --json --spend']] as const) {
+    const { view } = await open({ ok: false, error: 'timed out after 115 s', fetchedAt: 0 }, 'en-US', { language })
+    await toSpend(view)
+    assert.ok(dump(view).includes(phrase), dump(view))
+    await view.unmount()
+  }
+})

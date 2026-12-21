@@ -182,7 +182,7 @@ export const demoSpend: Spend = {
       "state": "",
       "collecting": "",
       "headline": "估計花了 $154，交付 34 件",
-      "unpriced": "＋28k token 未定價",
+      "unpriced": "+ 28k token 未定價",
       "parts": "交付 34 件 = 28 件已 merge + 3 件有 PR 或連結、還沒 merge + 3 件研究型 bot 回報完成",
       "range": "03-03 → 03-10 · 以 API 價格估算，不是帳單。價格表日期 2026-02-15。",
       "warnings": [

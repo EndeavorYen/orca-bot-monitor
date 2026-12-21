@@ -669,7 +669,7 @@ def _ledger(pm, p, t, fmt):
             split = f'<div class="s-bar s-mini" aria-hidden="true">{segs}</div>'
         role = f' <span class="s-role">{e(t["role_research"])}</span>' if b.get("role") in spend.NO_PR_ROLES else ""
         rows.append(
-            f'<tr><th scope="row">{e(b.get("name") or "")}{role}</th>'
+            f'<tr id="{e(bot_anchor(p["days"], b.get("name") or ""))}"><th scope="row">{e(b.get("name") or "")}{role}</th>'
             f'<td class="s-num" data-l="{e(t["col_spend"])}">{e(fmt.amount(sp) if fmt.has(sp) else t["no_spend"])}</td>'
             f'<td data-l="{e(t["col_out"])}">{e(_out_line(d, t))}</td>'
             f'<td data-l="{e(t["col_split"])}">{split}</td>'
@@ -884,8 +884,14 @@ def _shown_period(pm, period=PANEL_PERIOD):
     return key, periods.get(key) if key else None
 
 
+def bot_anchor(days, name):
+    """The id of a bot's ledger row; the inbox's bot panel links to it (``render.spend_bot_href``)."""
+    return f"bot-{days}-{_quote(name)}"
+
+
 def _state_text(status, t):
-    return {"waiting": t["waiting"], "error": t["error"]}.get(status, t["off"])
+    """A state instead of numbers, worded for a panel or tab (not the statement page's own words)."""
+    return {"waiting": t["panel_waiting"], "error": t["error"]}.get(status, t["off"])
 
 
 def _plain_work(pm, uid, t_main):
@@ -1025,4 +1031,4 @@ def panel_spend(pm, bot_name, lang, statement_href, wording=None, period=PANEL_P
                    + '</ul>')
     return (f'{tag}<dl><dt>{e(t["panel_spent"])}</dt><dd><b>{e(amount)}</b><small>{e(basis)}</small></dd>'
             f'<dt>{e(t["panel_out"])}</dt><dd>{e(delivered)}</dd>'
-            f'<dt>{e(t["panel_flags"])}</dt><dd>{flag_html}</dd></dl>{ne_html}{more}')
+            f'<dt>{e(t("panel_flags_n", n=len(flags)) if flags else t["panel_flags"])}</dt><dd>{flag_html}</dd></dl>{ne_html}{more}')

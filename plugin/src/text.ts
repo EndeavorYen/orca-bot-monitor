@@ -49,6 +49,9 @@ export const UI = {
     statementFile: 'Full statement: Orca can only open web links, so open this file in your browser (python monitor.py --spend writes it):',
     statementNone: 'Full statement: set "Full page" in {path} to the --serve address to open it from here.',
     statementFallback: 'Full spend statement',
+    worthView: 'View in statement',
+    worthViewHint: 'Opens this card in the spend statement in your browser',
+    evidence: 'Evidence ({n})',
     statusCount: '{n} · oldest {age}',
     oldest: 'oldest waited {age}',
     first: 'first: {work}',
@@ -104,6 +107,9 @@ export const UI = {
     statementFile: '完整週報：Orca 只能打開網頁連結，請在瀏覽器打開這個檔案（python monitor.py --spend 會寫出它）：',
     statementNone: '完整週報：到 {path} 把「Full page」設成 --serve 的網址，就能從這裡打開。',
     statementFallback: '完整週報',
+    worthView: '在週報看',
+    worthViewHint: '在瀏覽器打開週報裡的這張卡',
+    evidence: '證據（{n}）',
     statusCount: '{n} · 最久 {age}',
     oldest: '最久等了 {age}',
     first: '第一件：{work}',
@@ -160,8 +166,18 @@ export function errorKind(error: string): ErrorKind {
   return 'other'
 }
 
-export function errorHint(error: string, lang: Lang): string {
-  return fill(UI[lang].hint[errorKind(error)], { path: SETTINGS_PATH[lang] })
+/** What to do about a failure. The spend tab's read is `monitor.py --json --spend`, so its hints
+ *  name that command, not the inbox's `monitor.py --json`. */
+export function errorHint(error: string, lang: Lang, spend = false): string {
+  const hint = fill(UI[lang].hint[errorKind(error)], { path: SETTINGS_PATH[lang] })
+  return spend ? hint.replace(/monitor\.py --json\b/g, 'monitor.py --json --spend') : hint
+}
+
+/** One worth-a-look card in the statement the --serve address serves; null when there is no web address. */
+export function worthLink(page: FullPage | undefined, lang: Lang, period: string | null, anchor: string): string | null {
+  const target = statementPage(page, lang)
+  if (target.kind !== 'url' || !anchor) return null
+  return `${target.url}${period ? `?period=${encodeURIComponent(period)}` : ''}#${encodeURIComponent(anchor)}`
 }
 
 /** "45 min", "6 h", "2.5 days" (zh-TW: "45 分鐘", "6 小時", "2.5 天"). */
