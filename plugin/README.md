@@ -8,6 +8,10 @@ The orca-bot-monitor inbox inside Orca: does anything need you, and which item c
   - An **Open full page** action, with the address next to it.
   - With **Demo data** on, the first line says "Demo data" and nothing is red or yellow, so made-up data never looks like a real alarm.
   - English or 繁體中文: it follows Orca's language, and the **Language** setting can pick one.
+- **Spend tab "Spend" / 「花費」** (second tab of the panel): the spend statement's headline, its four key numbers and the things worth a look, worded by `monitor.py`, plus a way to open the full statement in the browser.
+  - It runs `python monitor.py --json --spend` only when the tab is shown (the panel remembers the last tab), with its own timeout (115 s) and its own 2-minute reuse. The inbox's own read stays `--json` and costs what it did before.
+  - Still collecting: the numbers come under a "not final" note. An error, "waiting" or "off" shows the state and no numbers. Unpriced tokens are named, never shown as $0.
+  - A `monitor.py` older than M-4 (no `spend` block, or no `--spend` flag) shows a message, not an error.
 - **Status bar**: the count and the oldest wait, for example "🔔 3 · oldest 6 days" / 「🔔 3 · 最久 6 天」.
   - Red when the oldest has waited over a day, yellow when less, and "✓ 0" when nothing needs you.
   - Demo data reads "Demo 3 · oldest 6 days" / 「示範 3 · 最久 6 天」 in a neutral colour.
@@ -54,7 +58,7 @@ Find them under **Settings → Plugins → Bot Monitor Inbox**.
 | Refresh every (`refreshSeconds`) | 300 | How often the status bar reads again, from 60 to 3600 seconds. A change applies at once. |
 | Language (`language`) | Follow Orca | `en` or `zh-TW` to pick one. With *Follow Orca*, the status bar uses your system language until the panel first opens, then Orca's: Orca tells panels its language but not workers. A set language applies to the status bar at once. |
 
-The rules and the local config (`config.local.json`, thresholds, owner name and so on) are the monitor's own. The plugin passes nothing but `--json` (and `--demo`).
+The rules and the local config (`config.local.json`, thresholds, owner name and so on) are the monitor's own. The plugin passes nothing but `--json` (and `--demo`, and `--spend` for the spend tab).
 
 ### Troubleshooting
 
@@ -84,12 +88,14 @@ To remove the plugin: `orca plugin dev unload plugin --json`.
 panel (components)  --plugin.request('inbox.get')-->  worker (Node, out of process)
                                                          └─ python monitor.py --json [--demo]
 status bar  <--statusBar.update--  worker
+spend tab   --plugin.request('spend.get')-->  worker  └─ python monitor.py --json --spend [--demo]   (only when the tab is shown)
 ```
 
 - **One source of truth**: `monitor.py --json` (`botmonitor/render.py` `inbox_view`) prints the cards and the folded sections, worded in every language. The plugin only picks a language and lays them out. No rule lives in TypeScript.
 - **Checks**: the worker checks the whole shape of what `monitor.py` printed (both languages, one text per card, matching counts, lists of objects) before it uses it. Anything else is an "unexpected output" error, never a crash. It clips long titles, reasons, names and commands and keeps only `http(s)` card links.
 - **Reads**: the status bar reads every *Refresh every* seconds. Panel reads reuse a 30-second cache, the same TTL as `--serve`. Only one Python process runs at a time, and parallel requests share it.
-- **Compatibility**: fields are only ever added to the JSON. When an older `monitor.py` has no sections, the panel shows the cards only. `spinning` (PR-4) and `spend` (M-4) are optional blocks the panel picks up when they appear.
+- **Compatibility**: fields are only ever added to the JSON. When an older `monitor.py` has no sections, the panel shows the cards only. `spinning` (PR-4) is an optional block the panel picks up when it appears. `spend` (M-4) comes only with `--spend` (`botmonitor/statement.py` `json_view`), and the worker checks its shape like the inbox's.
+- **Full statement link**: from the **Full page** setting: a `--serve` address opens `<address>/<lang>/spend`; a file path shows `spend.html` / `spend.zh-TW.html` beside it (written by `python monitor.py --spend`).
 
 ## Develop
 

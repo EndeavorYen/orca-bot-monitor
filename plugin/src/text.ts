@@ -1,6 +1,6 @@
 // The plugin's own words (the inbox itself is worded by monitor.py) and the small helpers both
 // the panel and the worker use: the language pick, a short wait and what a failure means.
-import type { Lang } from './protocol'
+import type { FullPage, Lang } from './protocol'
 
 export const SETTINGS_PATH = {
   en: 'Settings → Plugins → Bot Monitor Inbox',
@@ -32,6 +32,23 @@ export const UI = {
     fullPageNone: 'Full page: not set up. Set "Full page" in {path} to http://127.0.0.1:8765/ (while python monitor.py --serve runs) or to the path of out/index.html.',
     spinning: 'Busy, no progress ({n})',
     statusTip: 'Click to refresh.',
+    tabs: 'Bot inbox views',
+    tabInbox: 'Inbox',
+    tabSpend: 'Spend',
+    spendLoading: 'Reading spend…',
+    spendLoadingHint: 'Spend reads more than the inbox (30 days of tasks and the token logs). It gives up after 2 minutes.',
+    spendErrorTitle: 'Could not read spend',
+    spendMissingTitle: 'No spend data from this monitor',
+    spendMissing: 'The monitor.py in use has no spend data. Update orca-bot-monitor to see spend here; the inbox works as before.',
+    spendPendingTitle: 'Still collecting: these numbers are not final',
+    spendStateTitle: 'No spend numbers yet',
+    notFinal: 'Not final',
+    notChecked: 'Not checked',
+    statementOpen: 'Open the full statement in the browser',
+    statementOpenHint: 'Opens the spend statement in your browser',
+    statementFile: 'Full statement: Orca can only open web links, so open this file in your browser (python monitor.py --spend writes it):',
+    statementNone: 'Full statement: set "Full page" in {path} to the --serve address to open it from here.',
+    statementFallback: 'Full spend statement',
     statusCount: '{n} · oldest {age}',
     oldest: 'oldest waited {age}',
     first: 'first: {work}',
@@ -70,6 +87,23 @@ export const UI = {
     fullPageNone: '完整頁面：還沒設定。到 {path} 把「Full page」設成 http://127.0.0.1:8765/（執行 python monitor.py --serve 時）或 out/index.html 的路徑。',
     spinning: '很忙、沒進度（{n}）',
     statusTip: '點一下重新整理。',
+    tabs: 'Bot 收件匣分頁',
+    tabInbox: '收件匣',
+    tabSpend: '花費',
+    spendLoading: '正在讀取花費…',
+    spendLoadingHint: '花費要讀的比收件匣多（30 天的工作與 token 紀錄），超過 2 分鐘會放棄。',
+    spendErrorTitle: '讀不到花費',
+    spendMissingTitle: '這個 monitor 沒有花費資料',
+    spendMissing: '目前用的 monitor.py 沒有花費資料。更新 orca-bot-monitor 才能在這裡看花費；收件匣照常運作。',
+    spendPendingTitle: '還在讀取：這些數字還不是最終的',
+    spendStateTitle: '還沒有花費數字',
+    notFinal: '不是最終數字',
+    notChecked: '沒有檢查',
+    statementOpen: '在瀏覽器打開完整週報',
+    statementOpenHint: '在瀏覽器打開花費週報',
+    statementFile: '完整週報：Orca 只能打開網頁連結，請在瀏覽器打開這個檔案（python monitor.py --spend 會寫出它）：',
+    statementNone: '完整週報：到 {path} 把「Full page」設成 --serve 的網址，就能從這裡打開。',
+    statementFallback: '完整週報',
     statusCount: '{n} · 最久 {age}',
     oldest: '最久等了 {age}',
     first: '第一件：{work}',
@@ -170,4 +204,18 @@ export function ageInReason(ago: string, reason: string): boolean {
 /** Card links are opened in the browser only when they are web links. */
 export function webLink(value: unknown): string | null {
   return typeof value === 'string' && /^https?:\/\/\S+$/i.test(value.trim()) ? value.trim() : null
+}
+
+/** Where the full spend statement is, from the "Full page" setting: the --serve address's
+ *  `/<lang>/spend`, or `spend.html` / `spend.<lang>.html` beside the static inbox file. */
+export function statementPage(page: FullPage | undefined, lang: Lang): FullPage {
+  if (page?.kind === 'url') {
+    const origin = /^(https?:\/\/[^/?#\s]+)/i.exec(page.url)
+    return origin ? { kind: 'url', url: `${origin[1]}/${lang}/spend` } : { kind: 'none' }
+  }
+  if (page?.kind === 'file') {
+    const cut = Math.max(page.path.lastIndexOf('/'), page.path.lastIndexOf('\\'))
+    return { kind: 'file', path: `${cut >= 0 ? page.path.slice(0, cut + 1) : ''}${lang === 'en' ? 'spend.html' : `spend.${lang}.html`}` }
+  }
+  return { kind: 'none' }
 }

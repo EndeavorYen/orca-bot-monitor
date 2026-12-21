@@ -18,7 +18,7 @@ import os
 import re
 
 from . import spend
-from .i18n import SWITCH_TO, spend_strings, strings
+from .i18n import SWITCH_TO, panel_strings, spend_strings, strings
 from .render import Clock, _asset, _clip_text, e, item_number, render_lang_switch
 from .rules import clean_note
 
@@ -244,17 +244,21 @@ def _delivery_parts(d, t):
     return t("delivered_parts", n=d["delivered"], parts=t["part_plus"].join(parts)) if parts else ""
 
 
+def _head_text(p, t, fmt):
+    """The headline sentence: "≈ $149 spent, 6 delivered", tokens without prices, or "no spend"."""
+    delivered = p["delivery"]["delivered"]
+    total = p["total"]
+    if not (total.get("total_tokens") or 0) > 0 and not delivered:
+        return t["head_none"]
+    if fmt.priced:
+        return t("head_spent", money=fmt.money(total.get("cost"), exact=False), n=delivered)
+    return t("head_tokens", tokens=_tokens(total.get("total_tokens"), t), n=delivered)
+
+
 def _headline(pm, p, t, fmt, clock, first=""):
     d = p["delivery"]
-    delivered = d["delivered"]
     total = p["total"]
-    spent_any = (total.get("total_tokens") or 0) > 0
-    if not spent_any and not delivered:
-        head = t["head_none"]
-    elif fmt.priced:
-        head = t("head_spent", money=fmt.money(total.get("cost"), exact=False), n=delivered)
-    else:
-        head = t("head_tokens", tokens=_tokens(total.get("total_tokens"), t), n=delivered)
+    head = _head_text(p, t, fmt)
     unpriced = fmt.unpriced(total)
     small = f' <small class="s-unp">{e(t("head_unpriced", tokens=_tokens(unpriced, t)))}</small>' if unpriced else ""
     # Still collecting: the answer stays, with a tag that it is not final (details in the note below).
@@ -311,7 +315,8 @@ def _waste(p, fmt):
     return value, unpriced, _share(value, fmt.value(p["total"]))
 
 
-def _kpis(pm, p, t, fmt):
+def _kpi_cells(p, t, fmt):
+    """(label, value, note, kind) of the four key numbers; kind is "", "ne" (not checked) or "waste"."""
     d = p["delivery"]
     delivered = d["delivered"]
     total = p["total"]
@@ -337,6 +342,11 @@ def _kpis(pm, p, t, fmt):
     note = (t("kpi_waste_share", pct=pct) + t["kpi_waste_note"]
             + (t("kpi_waste_missing", what=t["list_sep"].join(missing)) if missing else ""))
     cells.append((t["kpi_waste"], amount, note, "waste"))
+    return cells
+
+
+def _kpis(pm, p, t, fmt):
+    cells = _kpi_cells(p, t, fmt)
     out = "".join(f'<div class="s-kpi{" s-" + cls if cls else ""}"><div class="s-l">{e(label)}</div>'
                   f'<div class="s-v">{e(value)}</div><div class="s-n">{e(note)}</div></div>'
                   for label, value, note, cls in cells)
@@ -530,6 +540,19 @@ def _flag_text(pm, x, t, t_main, fmt):
     return t("spend_banner", label=_label_name(x["label"], t), what=" · ".join(what) or _who(pm, x))
 
 
+def _worth_head(pm, p, entries, ne_count, t):
+    """(heading, sub line) of "worth a look". An empty list is "nothing found" only when the checks ran."""
+    if entries:
+        n30 = sum(1 for _x, is_30d in entries if is_30d)
+        return t("look_h", n=len(entries)), t["look_sub"] + (" " + t("look_30d_count", n=n30) if n30 and p["days"] != 30 else "")
+    if not ne_count:
+        return t["look_none"], ""
+    if all((pm["spend"].get("labels_status") or {}).get(k, "not_evaluated") != "evaluated" for k in WORTH_ORDER):
+        # Not one check ran: there is no answer, not a clean one.
+        return t["look_none_all"], ""
+    return t("look_none_unchecked", n=ne_count), ""
+
+
 def _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries, ne_rows, self_href):
     lis = []
     for i, (x, is_30d) in enumerate(entries, 1):
@@ -550,17 +573,7 @@ def _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries, ne_rows, self
                    + (f'<div class="s-wk">{work}</div>' if work else "")
                    + f'<div class="s-acts">{acts}<span class="copied" role="status" aria-live="polite" hidden></span></div>'
                    f'<ul class="s-ev">{ev}</ul></li>')
-    if entries:
-        head = t("look_h", n=len(entries))
-        n30 = sum(1 for _x, is_30d in entries if is_30d)
-        sub = t["look_sub"] + (" " + t("look_30d_count", n=n30) if n30 and p["days"] != 30 else "")
-    elif not ne_rows:
-        head, sub = t["look_none"], ""
-    elif all((pm["spend"].get("labels_status") or {}).get(k, "not_evaluated") != "evaluated" for k in WORTH_ORDER):
-        # Not one check ran: there is no answer, not a clean one.
-        head, sub = t["look_none_all"], ""
-    else:
-        head, sub = t("look_none_unchecked", n=len(ne_rows)), ""
+    head, sub = _worth_head(pm, p, entries, len(ne_rows), t)
     body = f'<ol class="s-flags">{"".join(lis)}</ol>' if lis else ""
     sub_html = f'<p class="s-sub2">{e(sub)}</p>' if sub else ""
     return f'<h2 class="s-look-h">{e(head)}</h2>{sub_html}{body}'
@@ -602,7 +615,8 @@ def _checked(pm, p, red, t, fmt, inbox_href, ne_rows):
     return f'<h2>{e(t["checked_h"])}</h2><p class="s-sub2">{e(t["checked_sub"])}</p>{body}'
 
 
-def _ne_rows(pm, t):
+def _ne_texts(pm, t):
+    """(label key, tag, sentence) of each check that did not run, or ran only in part."""
     status = pm["spend"].get("labels_status") or {}
     rows = []
     for key in STATUS_LABELS:
@@ -614,9 +628,12 @@ def _ne_rows(pm, t):
         text = _ne(why, t)
         if kind == "partial":
             text = t("kpi_partial", why=text)
-        rows.append(f'<li><span class="s-ne-tag">{e(t["kpi_not_evaluated"] if kind != "partial" else name)}</span> '
-                    f'{e(t("not_eval_row", label=name, why=text))}</li>')
+        rows.append((key, t["kpi_not_evaluated"] if kind != "partial" else name, t("not_eval_row", label=name, why=text)))
     return rows
+
+
+def _ne_rows(pm, t):
+    return [f'<li><span class="s-ne-tag">{e(tag)}</span> {e(text)}</li>' for _key, tag, text in _ne_texts(pm, t)]
 
 
 def _not_evaluated(rows, t, days):
@@ -843,3 +860,169 @@ def static_name(lang):
     language, so the inbox links to it the same way whichever language is the default."""
     return "spend.html" if lang == "en" else f"spend.{lang}.html"
 
+
+
+# ---------------------------------------------------------------- the bot panel and --json (M-4)
+
+SPEND_SCHEMA = 1
+PANEL_PERIOD = DEFAULT_PERIOD
+KPI_KEYS = ("per_delivery", "spinning", "waiting", "waste")
+
+
+def card_href(statement_href, days, i):
+    """The statement's card of the ``i``-th thing worth a look (1-based), in its own period."""
+    return f"{statement_href}?period={days}d#look-{days}-{i}"
+
+
+def _shown_period(pm, period=PANEL_PERIOD):
+    """(period key, period) the panel and ``--json`` show, or (None, None) when there is no answer."""
+    if pm["status"] != "ok":
+        return None, None
+    periods = pm["spend"].get("periods") or {}
+    keys = [k for k in PERIODS if k in periods]
+    key = period if period in keys else (keys[0] if keys else None)
+    return key, periods.get(key) if key else None
+
+
+def _state_text(status, t):
+    return {"waiting": t["waiting"], "error": t["error"]}.get(status, t["off"])
+
+
+def _plain_work(pm, uid, t_main):
+    ref = _ref(pm, uid, t_main)
+    info = pm["items"].get(uid) or {}
+    if info.get("title") and ref:
+        return f'{ref} · {_clip_text(info["title"], TITLE_MAX)}'
+    return ref
+
+
+def _bucket_state(row):
+    status = (row or {}).get("status")
+    return status if status in ("not_evaluated", "partial") else "evaluated"
+
+
+def json_view(pm, wording=None, period=PANEL_PERIOD):
+    """The statement's first three sections (headline, key numbers, worth a look) for other front ends:
+    the ``spend`` block of ``monitor.py --json --spend``. Neutral fields plus the same words in every
+    language, like ``render.inbox_view``. ``status`` other than "ok", or ``pending.total`` above 0,
+    means the numbers are not final (or there are none): a front end must say so, never show them as final."""
+    from .i18n import LANGUAGES
+    key, p = _shown_period(pm, period)
+    status = pm["status"] if p is not None or pm["status"] != "ok" else "off"
+    out = {"schema": SPEND_SCHEMA, "status": status, "pending": dict(pm["pending"]), "period": key,
+           "days": p["days"] if p else None, "redacted": pm["redacted"], "priced": None, "kpis": [], "worth": [],
+           "text": {}}
+    sp = pm["spend"]
+    red = sp.get("redundancy") or {"labels": [], "checked_not_flagged": []}
+    for lang in LANGUAGES:
+        t = panel_strings(lang, wording)
+        t_main = strings(lang)
+        text = {"title": t["page_title"], "period": t["period_" + key] if key else "", "state": "",
+                "collecting": "", "headline": "", "unpriced": "", "parts": "", "range": "", "warnings": [],
+                "kpis": [], "worth_head": "", "worth_sub": "", "worth": [], "not_evaluated": [],
+                "open_statement": t["panel_open_statement"]}
+        out["text"][lang] = text
+        if p is None:
+            text["state"] = _state_text(status, t)
+            continue
+        fmt = _Fmt(sp, p, t)
+        clock = Clock(pm.get("now") or 0, pm.get("timezone"), t_main)
+        entries = _entries(p, red, fmt)
+        ne = _ne_texts(pm, t)
+        total = p["total"]
+        unpriced = fmt.unpriced(total)
+        notes = [t("range", start=clock.day(p["start"]), end=clock.day(p["end"]))]
+        prices = sp.get("prices") or {}
+        warnings = []
+        if not fmt.configured:
+            warnings.append(t["prices_none"])
+        elif fmt.uncovered:
+            warnings.append(t["prices_cover_none"])
+        else:
+            notes.append(t("estimate", date=prices["as_of"]) if prices.get("as_of") else t["estimate_no_date"])
+        if fmt.configured and prices.get("stale"):
+            warnings.append(t("prices_stale", date=prices.get("as_of") or "?"))
+        if unpriced:
+            warnings.append(t("unpriced", tokens=_tokens(unpriced, t)))
+        pend = pm["pending"]
+        if pend["total"]:
+            parts = [t(k, n=pend[f]) for f, k in (("closers", "collecting_closers"), ("lookups", "collecting_lookups"),
+                                                   ("logs", "collecting_logs")) if pend[f]]
+            text["collecting"] = t("collecting_note", what=" · ".join(parts))
+        head, sub = _worth_head(pm, p, entries, len(ne), t)
+        text.update(headline=_head_text(p, t, fmt), unpriced=t("head_unpriced", tokens=_tokens(unpriced, t)) if unpriced else "",
+                    parts=_delivery_parts(p["delivery"], t), range=" · ".join(notes), warnings=warnings,
+                    kpis=[{"label": label, "value": value, "note": note} for label, value, note, _k in _kpi_cells(p, t, fmt)],
+                    worth_head=head, worth_sub=sub, not_evaluated=[sentence for _k, _tag, sentence in ne])
+        for x, is_30d in entries:
+            uid = x.get("item")
+            text["worth"].append({"label": _label_name(x["label"], t), "who": _who(pm, x),
+                                  "amount": fmt.amount(x) if fmt.has(x) else "", "span": t["look_30d"] if is_30d else "",
+                                  "work": _plain_work(pm, uid, t_main) if uid else "",
+                                  "evidence": _evidence(x, pm, t, fmt, clock)})
+        if lang == LANGUAGES[0]:
+            out["priced"] = fmt.priced
+            states = {"spinning": _bucket_state(p["buckets"]["spinning"]),
+                      "waiting": _bucket_state(p["buckets"]["waiting_on_you"]),
+                      "waste": "partial" if any(p["buckets"][n].get("status") == "not_evaluated" for n in CANDIDATES)
+                      else "evaluated"}
+            out["kpis"] = [{"key": k, "state": states.get(k, "evaluated")} for k in KPI_KEYS]
+            out["worth"] = [{"label": x["label"], "bots": [pm["bots"].get(b) or "" for b in x.get("bots") or [x.get("bot")] if b],
+                             "days30": is_30d, "anchor": f'look-{p["days"]}-{i}'}
+                            for i, (x, is_30d) in enumerate(entries, 1)]
+    return out
+
+
+def panel_spend(pm, bot_name, lang, statement_href, wording=None, period=PANEL_PERIOD):
+    """The "spend and output" section of one bot's panel in the inbox: that bot's spend (an estimate;
+    unpriced tokens named, never $0), what it delivered by level, its things worth a look (each one
+    click from its card in the statement), and the checks that did not run. Built from the statement's
+    page model only; nothing here is decided again."""
+    t = panel_strings(lang, wording)
+    t_main = strings(lang)
+    more = (f'<p class="bp-spend-more"><a class="linkbtn" href="{e(statement_href)}">'
+            f'{e(t["panel_open_statement"])} →</a></p>')
+    key, p = _shown_period(pm, period)
+    if p is None:
+        status = pm["status"] if pm["status"] != "ok" else "off"
+        return f'<p class="bp-spend-state" role="status">{e(_state_text(status, t))}</p>{more}'
+    sp = pm["spend"]
+    fmt = _Fmt(sp, p, t)
+    red = sp.get("redundancy") or {"labels": [], "checked_not_flagged": []}
+    bid = next((b for b, name in pm["bots"].items() if name == bot_name), None)
+    row = p["bots"].get(bid) or {}
+    spend_row = row.get("spend") or {}
+    amount = fmt.amount(spend_row) if fmt.has(spend_row) else t["panel_no_bot"]
+    if fmt.priced:
+        basis = t["panel_estimate"]
+    elif fmt.uncovered:
+        basis = t["panel_prices_cover_none"]
+    else:
+        basis = t["panel_tokens_only"]
+    tag = f'<p class="bp-spend-tag" role="status">{e(t["collecting_tag"])}</p>' if pm["pending"]["total"] else ""
+    delivered = _out_line(row["delivery"], t) if row.get("delivery") else t["out_none"]
+    flags = []
+    for i, (x, is_30d) in enumerate(_entries(p, red, fmt), 1):
+        if bid is None or bid not in (x.get("bots") or [x.get("bot")]):
+            continue
+        uid = x.get("item")
+        what = [w for w in (_plain_work(pm, uid, t_main) if uid else "", fmt.amount(x) if fmt.has(x) else "",
+                            t["look_30d"] if is_30d else "") if w]
+        label = _label_name(x["label"], t)
+        detail = f'<span> · {e(" · ".join(what))}</span>' if what else ""
+        flags.append(f'<li><b>{e(label)}</b>{detail}'
+                     f' <a class="bp-card" href="{e(card_href(statement_href, p["days"], i))}"'
+                     f' aria-label="{e(t("panel_open_card_aria", label=label))}">{e(t["panel_open_card"])} →</a></li>')
+    ne = _ne_texts(pm, t)
+    if flags:
+        flag_html = f'<ul class="bp-flags">{"".join(flags)}</ul>'
+    else:
+        flag_html = f'<p class="bp-none">{e(t["panel_flags_none_unchecked"] if ne else t["panel_flags_none"])}</p>'
+    ne_html = ""
+    if ne:
+        ne_html = (f'<p class="bp-ne-h">{e(t["panel_ne_h"])}</p><ul class="bp-ne">'
+                   + "".join(f'<li><span class="tag muted">{e(tag_)}</span> {e(sentence)}</li>' for _k, tag_, sentence in ne)
+                   + '</ul>')
+    return (f'{tag}<dl><dt>{e(t["panel_spent"])}</dt><dd><b>{e(amount)}</b><small>{e(basis)}</small></dd>'
+            f'<dt>{e(t["panel_out"])}</dt><dd>{e(delivered)}</dd>'
+            f'<dt>{e(t["panel_flags"])}</dt><dd>{flag_html}</dd></dl>{ne_html}{more}')

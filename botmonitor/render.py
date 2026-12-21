@@ -480,8 +480,30 @@ def _panel_history(b, model, t, clock):
     return f'<ul class="rows hist">{"".join(lis)}</ul>{note}{tail}'
 
 
-def render_panel(i, b, model, t, clock):
-    """One bot's panel: spin check, direction, last 14 days. Hidden until a button opens it."""
+def _panel_spend(pid, t, spend, spend_href):
+    """Spend and output, 7 days. Without the spend statement in this run (the inbox never reads spend),
+    only the way there. With it (``monitor.py --spend``) an empty slot: the numbers wait in the page's
+    spend data (``render_spend_data``) and go in when the panel opens, so the inbox itself carries no money."""
+    if not spend:
+        return f'<p class="bp-spend-off">{e(t["panel_spend_off"])}</p><p class="bp-spend-more">{spend_link(t, spend_href, "linkbtn")}</p>'
+    return f'<div class="bp-spend-body" data-spend-slot="{pid}"></div>'
+
+
+def render_spend_data(model, t, spend, spend_href):
+    """Each panel's spend section (``statement.panel_spend``) as JSON, plus the script that puts one in
+    when its panel opens. Nothing at all without the statement."""
+    if not spend:
+        return ""
+    from .statement import panel_spend
+    data = {f"bp-{i}": panel_spend(spend["page"], b["name"], t.lang, spend_href, spend.get("wording"))
+            for i, b in enumerate(_bot_order(model["bots"]))}
+    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return (f'<script type="application/json" id="bp-spend-data">{text}</script>'
+            f'<script>{_asset("panel_spend.js")}</script>')
+
+
+def render_panel(i, b, model, t, clock, spend=None, spend_href="spend.html"):
+    """One bot's panel: spin check, direction, last 14 days, spend and output. Hidden until a button opens it."""
     pid = f"bp-{i}"
     st = team_state(b)
     doing = _doing(b, t) or t["team_none"]
@@ -501,13 +523,16 @@ def render_panel(i, b, model, t, clock):
         f'{_panel_direction(b, model, t)}</section>'
         f'<section aria-labelledby="{pid}-l"><h3 id="{pid}-l"><span aria-hidden="true">📜</span> '
         f'{e(t["panel_hist_h"].format(days=h.get("days", 14)))} <span class="sum">· {e(summary)}</span></h3>'
-        f'{_panel_history(b, model, t, clock)}</section></section>')
+        f'{_panel_history(b, model, t, clock)}</section>'
+        f'<section class="bp-spend" aria-labelledby="{pid}-m"><h3 id="{pid}-m"><span aria-hidden="true">💰</span> '
+        f'{e(t["panel_spend_h"].format(days=7))}</h3>{_panel_spend(pid, t, spend, spend_href)}</section></section>')
 
 
-def render_panels(model, t, clock):
+def render_panels(model, t, clock, spend=None, spend_href="spend.html"):
     bots = _bot_order(model["bots"])
     return ('<div class="scrim" data-scrim hidden></div>'
-            + "".join(render_panel(i, b, model, t, clock) for i, b in enumerate(bots)))
+            + "".join(render_panel(i, b, model, t, clock, spend, spend_href) for i, b in enumerate(bots))
+            + render_spend_data(model, t, spend, spend_href))
 
 
 INBOX_SCHEMA = 1
@@ -693,14 +718,14 @@ def render_team(model, t, clock, spend_href="spend.html"):
     return link + _fold("team", t["sec_team"], f'<ul class="bots">{"".join(lis)}</ul>', open_=True)
 
 
-def render_inbox(model, t, clock, spend_href="spend.html"):
+def render_inbox(model, t, clock, spend_href="spend.html", spend=None):
     cards = action_items(model)
     return (render_answer(model, t, cards) + render_cards(model, t, clock, cards) + render_spin(model, t, clock)
             + render_attention(model, t, clock) + render_done(model, t, clock) + render_team(model, t, clock, spend_href)
             + f'<footer class="foot"><p>{e(t["footer_how"])}</p>'
               f'<p><a href="#history" data-view-to="history">{e(t["footer_history"])}</a></p>'
               f'<p>{spend_link(t, spend_href, "spendfoot")}</p></footer>'
-            + render_panels(model, t, clock))
+            + render_panels(model, t, clock, spend, spend_href))
 
 
 # ---------------------------------------------------------------- office
@@ -947,8 +972,11 @@ def render_made_ago(model, t):
             f'{fmts} hidden></p>')
 
 
-def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
+def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None, spend=None):
     """``live`` (``{"poll": s, "ttl": s}``) switches to ``--serve`` mode: no meta refresh, a live status line.
+
+    ``spend`` ({"page": statement page model, "wording": ...}): the spend statement built in the same
+    run (``monitor.py --spend``); the bot panels then show its numbers. None: they link to it.
 
     ``lang`` defaults to the model's language. ``links`` (language -> URL of
     that language's page) adds the language switch.
@@ -982,5 +1010,5 @@ def render_page(model, refresh=0, demo=False, live=None, lang=None, links=None):
         f'<header class="top"><div class="titles">{switch}<p class="team">{e(title)}</p>'
         f'<p class="sub">{e(" · ".join(notes))}</p>{"" if live else render_made_ago(model, t)}</div></header>'
         f'{render_live_bar(t, live) if live else ""}'
-        f'<main id="inbox">{render_inbox(model, t, clock, spend_href)}</main>{alt}<div id="tip" role="status" hidden></div>'
+        f'<main id="inbox">{render_inbox(model, t, clock, spend_href, spend)}</main>{alt}<div id="tip" role="status" hidden></div>'
         f'{switch_js}<script>{_asset("app.js")}</script></body></html>')
