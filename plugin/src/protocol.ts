@@ -11,6 +11,10 @@ export interface InboxCard {
   target: string | null
   since: number
   link: string | null
+  /** What the card's one button really does; older monitors do not send it. `copy_view` only shows the item,
+   *  `copy_message` is a command that messages the bot (the owner fills in `<your message>`). */
+  action?: 'open_link' | 'copy_view' | 'copy_message' | 'none'
+  /** The command to select and run, for `copy_view` and `copy_message`; null otherwise. */
   command: string | null
 }
 
@@ -20,7 +24,11 @@ export interface InboxCardText {
   ref: string
   title: string
   reason: string
+  /** The short name of the action: "View item", "Nudge", "Unblock" or "Open link". */
   verb: string
+  /** The full button wording and what it copies or opens, in this language (newer monitors only). */
+  action_label?: string
+  action_hint?: string
 }
 
 export interface AttentionRow {

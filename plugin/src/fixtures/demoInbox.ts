@@ -15,7 +15,8 @@ export const demoInbox: Inbox = {
       "target": null,
       "since": 1772632800000,
       "link": null,
-      "command": "orca bot item show 153"
+      "action": "copy_message",
+      "command": "orca orchestration send --to bot:Rigel --item 153 --type question --subject \"About task 153\" --body <your message>"
     },
     {
       "kind": "mutual_wait",
@@ -24,7 +25,8 @@ export const demoInbox: Inbox = {
       "target": "Nova",
       "since": 1773004320000,
       "link": null,
-      "command": "orca bot item show 154"
+      "action": "copy_message",
+      "command": "orca orchestration send --to bot:Lyra --item 154 --type question --subject \"About task 154\" --body <your message>"
     },
     {
       "kind": "needs_you",
@@ -33,6 +35,7 @@ export const demoInbox: Inbox = {
       "target": null,
       "since": 1773142200000,
       "link": null,
+      "action": "copy_view",
       "command": "orca bot item show 127"
     }
   ],
@@ -151,7 +154,9 @@ export const demoInbox: Inbox = {
           "ref": "task 153",
           "title": "Switch image CDN",
           "reason": "You decided 6.0 days ago; no progress for 6.0 days since",
-          "verb": "Nudge"
+          "verb": "Nudge",
+          "action_label": "Nudge: copy message command",
+          "action_hint": "It messages Rigel about task 153. Replace <your message> with your text, in quotes. Nothing is sent until you run it."
         },
         {
           "kind_label": "Waiting on each other",
@@ -159,7 +164,9 @@ export const demoInbox: Inbox = {
           "ref": "task 154",
           "title": "Publish release notes",
           "reason": "Waiting on Nova for 1.7 days, but Nova has no matching task",
-          "verb": "Unblock"
+          "verb": "Unblock",
+          "action_label": "Unblock: copy message command",
+          "action_hint": "It messages Lyra about task 154. Replace <your message> with your text, in quotes. Nothing is sent until you run it."
         },
         {
           "kind_label": "Question for you",
@@ -167,7 +174,9 @@ export const demoInbox: Inbox = {
           "ref": "task 127",
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
-          "verb": "Answer"
+          "verb": "View item",
+          "action_label": "View item: copy view command",
+          "action_hint": "It only shows task 127 in the terminal and does not answer it. Answer on the item in Orca."
         }
       ],
       "sections": {
@@ -294,7 +303,9 @@ export const demoInbox: Inbox = {
           "ref": "工作 153",
           "title": "Switch image CDN",
           "reason": "你 6.0 天前拍板，之後 6.0 天 沒有新進展",
-          "verb": "催一下"
+          "verb": "催一下",
+          "action_label": "催一下：複製訊息指令",
+          "action_hint": "它會傳訊息給 Rigel，內容關於工作 153。請把 <your message> 換成你要說的話（加引號）；你執行之前不會送出任何東西。"
         },
         {
           "kind_label": "互等、對方沒接",
@@ -302,7 +313,9 @@ export const demoInbox: Inbox = {
           "ref": "工作 154",
           "title": "Publish release notes",
           "reason": "在等 Nova 已 1.7 天，但 Nova 沒有對應的工作",
-          "verb": "解除卡住"
+          "verb": "解除卡住",
+          "action_label": "解除卡住：複製訊息指令",
+          "action_hint": "它會傳訊息給 Lyra，內容關於工作 154。請把 <your message> 換成你要說的話（加引號）；你執行之前不會送出任何東西。"
         },
         {
           "kind_label": "有問題等你回答",
@@ -310,7 +323,9 @@ export const demoInbox: Inbox = {
           "ref": "工作 127",
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
-          "verb": "回答"
+          "verb": "查看工作",
+          "action_label": "查看工作：複製查看指令",
+          "action_hint": "它只會在終端機顯示工作 127，不會回答它。要回答請到 Orca 裡這個工作上。"
         }
       ],
       "sections": {

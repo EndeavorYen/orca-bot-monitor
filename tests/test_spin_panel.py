@@ -751,12 +751,12 @@ class SpinPanelBrowserTest(unittest.TestCase):
         card.locator(".go").click()
         note.wait_for(state="visible", timeout=3000)
         self.assertIn("bad", note.get_attribute("class"))
-        self.assertIn("orca bot item show 153", note.inner_text())
+        self.assertIn("orca orchestration send --to bot:Rigel --item 153", note.inner_text())
         for _ in range(2):  # clicking the note, even selecting its text, keeps it
             note.click()
             note.click(click_count=3)
             self.assertTrue(note.is_visible())
-        self.assertIn("orca bot item show 153", pg.evaluate("String(window.getSelection())"))
+        self.assertIn("orca orchestration send --to bot:Rigel --item 153", pg.evaluate("String(window.getSelection())"))
         # the button still answers: nothing sits over it, and a second try shows the note again
         self.assertTrue(pg.evaluate("""() => { const b = document.querySelector('.act-card.first .go').getBoundingClientRect();
             return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2).closest('.go'); }"""))

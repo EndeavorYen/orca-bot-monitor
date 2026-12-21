@@ -84,11 +84,15 @@ class CardTest(unittest.TestCase):
 
     def test_question_is_the_reason_and_button_copies_the_command(self):
         s = snap([item(7, "needs_you", 2, question={"text": "LRU or TTL?"})])
-        # The button says it copies a command; both messages say to paste it into a terminal.
-        cases = (("en", "Answer: copy command", "Copied orca bot item show 7. Paste it into a terminal to open task 7.",
-                  "Could not copy. Paste this into a terminal to open task 7: orca bot item show 7"),
-                 ("zh-TW", "回答：複製指令", "已複製 orca bot item show 7，貼到終端機執行就能打開工作 7。",
-                  "無法自動複製。請把這行貼到終端機執行，打開工作 7：orca bot item show 7"))
+        # The button says it copies a view command; both messages say it only shows the item.
+        cases = (("en", "View item: copy view command",
+                  "Copied orca bot item show 7. It only shows task 7 in the terminal and does not answer it. "
+                  "Answer on the item in Orca.",
+                  "Could not copy. It only shows task 7 in the terminal and does not answer it. "
+                  "Answer on the item in Orca. Command: orca bot item show 7"),
+                 ("zh-TW", "查看工作：複製查看指令",
+                  "已複製 orca bot item show 7。它只會在終端機顯示工作 7，不會回答它。要回答請到 Orca 裡這個工作上。",
+                  "無法自動複製。它只會在終端機顯示工作 7，不會回答它。要回答請到 Orca 裡這個工作上。指令：orca bot item show 7"))
         for lang, label, copied, failed in cases:
             page = inbox(page_for(s, lang=lang))
             self.assertIn('<span class="why">LRU or TTL?</span>', page)
@@ -135,12 +139,14 @@ class CardTest(unittest.TestCase):
 
     def test_three_verbs(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for verb in ("Nudge: copy command", "Unblock: copy command", "Answer: copy command"):
+        for verb in ("Nudge: copy message command", "Unblock: copy message command", "View item: copy view command"):
             self.assertIn(verb, page)
         zh = inbox(render_page(analyze(load_demo(), cfg()), lang="zh-TW"))
-        for verb in ("催一下：複製指令", "解除卡住：複製指令", "回答：複製指令"):
+        for verb in ("催一下：複製訊息指令", "解除卡住：複製訊息指令", "查看工作：複製查看指令"):
             self.assertIn(verb, zh)
         self.assertNotIn("解開", zh)
+        for word in ("Answer", "回答"):  # no button promises an answer: none of them can make one
+            self.assertNotRegex(page + zh, rf'class="go[^"]*"[^>]*>{word}')
 
     def test_reasons_use_plain_words_and_count_forms(self):
         for lang in LANGS:
@@ -426,7 +432,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
             page.click(".act-card.first .go")
             note = page.locator(".act-card.first .copied")
             note.wait_for(state="visible", timeout=3000)
-            self.assertIn("Paste it into a terminal", note.inner_text())
+            self.assertIn("Nothing is sent until you run it", note.inner_text())
             self.assertEqual(second.bounding_box()["y"], before, "the note must not push the next card down")
             # Static file: "made ... ago" is filled in by the browser.
             self.assertIn("This page was made", page.locator("p.made").inner_text())

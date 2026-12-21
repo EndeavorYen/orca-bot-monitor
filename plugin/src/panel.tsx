@@ -96,29 +96,52 @@ export function setup(ctx: PanelContext): void {
     .catch((e: Error) => console.warn(`settings.get(language): ${e.message}`))
 }
 
+/** What the card's one action is. A monitor without `action` (older) had two: a link opened, else a view command. */
+export function actionOf(card: InboxCard): NonNullable<InboxCard['action']> {
+  if (card.action) return card.action
+  return webLink(card.link) ? 'open_link' : card.command ? 'copy_view' : 'none'
+}
+
+/** The action says what it does, and the plugin does none of it: a link opens a page, a command is shown to
+ *  select and run (Orca cannot copy with a click). A nudge or unblock is a command that messages the bot, so the
+ *  owner fills in `<your message>`; its link stays as a second, plain button. */
 function Action({ card, text }: { card: InboxCard; text: InboxCardText }) {
   const t = UI[read(lang)]
-  const link = webLink(card.link)
-  if (link) {
-    return (
-      <Row>
-        <Button icon="open-external" variant="solid" tone="accent" size="sm" tooltip={t.openHint} onPress={() => shell.openExternal(link)}>
-          {fill(t.open, { verb: text.verb })}
-        </Button>
-      </Row>
-    )
-  }
-  if (card.command) {
-    return (
-      <Stack gap="xs">
-        <Text size="xs" weight="medium">
-          {fill(t.runInTerminal, { verb: text.verb })}
-        </Text>
-        <Code block>{card.command}</Code>
-      </Stack>
-    )
-  }
-  return <Badge>{text.verb}</Badge>
+  const action = actionOf(card)
+  const command = action === 'copy_view' || action === 'copy_message' ? card.command : null
+  const link = action === 'open_link' || action === 'copy_message' ? webLink(card.link) : null
+  if (!link && !command) return <Badge>{text.verb}</Badge>
+  return (
+    <Stack gap="xs">
+      {command ? (
+        <Stack gap="xs">
+          <Text size="xs" weight="medium">
+            {fill(t.selectCommand, { verb: text.verb })}
+          </Text>
+          <Code block>{command}</Code>
+          {text.action_hint ? (
+            <Text size="xs" muted>
+              {text.action_hint}
+            </Text>
+          ) : null}
+        </Stack>
+      ) : null}
+      {link ? (
+        <Row>
+          <Button
+            icon="open-external"
+            variant={action === 'open_link' ? 'solid' : 'outline'}
+            tone="accent"
+            size="sm"
+            tooltip={action === 'open_link' && text.action_hint ? text.action_hint : t.openHint}
+            onPress={() => shell.openExternal(link)}
+          >
+            {t.openLink}
+          </Button>
+        </Row>
+      ) : null}
+    </Stack>
+  )
 }
 
 function ActionCard({ card, text, first, demo }: { card: InboxCard; text: InboxCardText; first: boolean; demo: boolean }) {
@@ -677,7 +700,7 @@ function InboxView() {
         <Heading level={1}>{text.answer}</Heading>
         <Text size="sm">{text.sub}</Text>
       </Box>
-      {r.inbox.cards.some((c) => !webLink(c.link) && c.command) ? (
+      {r.inbox.cards.some((c) => actionOf(c) === 'copy_view' || actionOf(c) === 'copy_message') ? (
         <Text size="xs" muted>
           {t.copyHint}
         </Text>

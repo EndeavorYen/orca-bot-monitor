@@ -8,6 +8,7 @@ import html
 import json
 import math
 import os
+import re
 
 from .analyze import BLOCKERS, DAY_MS, HOUR_MS, SIGNALS
 from .i18n import LANG_COOKIE, LANGUAGES, SWITCH_TO, localize, strings
@@ -183,7 +184,21 @@ def blockers_text(blockers, t, limit=3):
 VERB = {"needs_you": "answer", "decided_idle": "nudge", "mutual_wait": "unblock"}
 TITLE_MAX = 120
 REASON_MAX = 200
-ITEM_COMMAND = "orca bot item show {n}"
+
+# What a card's one button does. The monitor never writes to Orca: a button opens a web page, or copies a
+# command the owner runs (or edits first). Orca has no command that answers a Needs-you item as the owner
+# (`bot item comment` speaks as the bot; the answer is made on the item in Orca), so "answer" is only a view.
+#   open_link     opens the PR / page linked to the item
+#   copy_view     copies `orca bot item show N`: it only shows the item
+#   copy_message  copies `orca orchestration send --to bot:NAME --item N ...` with a placeholder body the owner
+#                 must replace; the unquoted `<your message>` is a shell error, so running it as is sends nothing
+#   none          nothing to open or copy (redacted page, no usable task number)
+VIEW_COMMAND = "orca bot item show {n}"
+MESSAGE_PLACEHOLDER = "<your message>"
+MESSAGE_COMMAND = ('orca orchestration send --to bot:{bot} --item {n} --type question --subject "About task {n}" --body '
+                   + MESSAGE_PLACEHOLDER)
+BOT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+ACTION_WORD = {"needs_you": "act_view", "decided_idle": "act_nudge", "mutual_wait": "act_unblock"}
 
 
 def _clip_text(text, n):
@@ -236,23 +251,71 @@ def item_number(value):
     return None
 
 
-def verb_button(sig, t, redacted):
-    """One button per card. A link opens it; otherwise the button says it copies a command, and does."""
-    verb = t["verb_" + VERB[sig["kind"]]]
-    work = sig["ref"]
+def card_action(sig, redacted):
+    """What the card's one button does, in no language: ``(type, command)``, type as described above.
+
+    A nudge or an unblock is a message to the bot that owns the item, so those cards copy the message command
+    first and keep their link as a second, plain link; an answer opens the link, else shows the item."""
     if redacted:
-        return f'<span class="go off" tabindex="0" data-tip="{e(t["verb_hidden"])}">{e(verb)}</span>'
-    if sig.get("link"):
-        return (f'<a class="go" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'
-                f' aria-label="{e(t["verb_open"].format(verb=verb, w=work))}">{e(verb)} →</a>')
+        return "none", None
     n = item_number(sig.get("number"))
-    if n is None:
-        return f'<span class="go off">{e(verb)}</span>'
-    cmd = ITEM_COMMAND.format(n=n)
-    return (f'<button type="button" class="go copy" data-copy="{e(cmd)}"'
-            f' data-copied="{e(t["copied"].format(cmd=cmd, w=work))}"'
-            f' data-copy-failed="{e(t["copy_failed"].format(cmd=cmd, w=work))}"'
-            f' aria-label="{e(t["verb_copy"].format(verb=verb, w=work))}">{e(t["verb_copy_label"].format(verb=verb))}</button>')
+    bot = sig.get("bot")
+    if sig["kind"] != "needs_you" and n is not None and isinstance(bot, str) and BOT_NAME_RE.fullmatch(bot):
+        return "copy_message", MESSAGE_COMMAND.format(bot=bot, n=n)
+    if sig.get("link"):
+        return "open_link", None
+    if n is not None:
+        return "copy_view", VIEW_COMMAND.format(n=n)
+    return "none", None
+
+
+def action_text(sig, t, redacted):
+    """The words for ``card_action``: the short ``word`` and full ``label`` of the button, its ``aria`` name, its
+    ``tip`` (a tooltip) and the ``hint`` sentence that says what copying or opening does."""
+    typ, cmd = card_action(sig, redacted)
+    kind_word = t[ACTION_WORD[sig["kind"]]]
+    w, bot = sig["ref"], sig["bot"]
+    if typ == "open_link":
+        hint = t["act_hint_link"].format(w=w)
+        return {"type": typ, "command": cmd, "word": t["act_link"], "label": t["act_link"] + " →",
+                "aria": t["act_aria_link"].format(w=w), "tip": hint, "hint": hint}
+    if typ == "copy_view":
+        hint = t["act_hint_view"].format(w=w)
+        return {"type": typ, "command": cmd, "word": t["act_view"], "label": t["act_copy_view"],
+                "aria": t["act_aria_view"].format(w=w), "tip": hint, "hint": hint}
+    if typ == "copy_message":
+        hint = t["act_hint_msg"].format(bot=bot, w=w)
+        return {"type": typ, "command": cmd, "word": kind_word, "label": t["act_copy_msg"].format(verb=kind_word),
+                "aria": t["act_aria_msg"].format(verb=kind_word, bot=bot, w=w),
+                "tip": hint, "hint": hint}
+    return {"type": typ, "command": None, "word": kind_word, "label": kind_word, "aria": kind_word, "tip": "", "hint": ""}
+
+
+def verb_button(sig, t, redacted):
+    """One button per card. It opens a link or copies a command, and its label and tooltip say which."""
+    a = action_text(sig, t, redacted)
+    if redacted:
+        return f'<span class="go off" tabindex="0" data-tip="{e(t["verb_hidden"])}">{e(a["word"])}</span>'
+    if a["type"] == "open_link":
+        return (f'<a class="go" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'
+                f' aria-label="{e(a["aria"])}" title="{e(a["tip"])}">{e(a["label"])}</a>')
+    if a["type"] == "none":
+        return f'<span class="go off">{e(a["word"])}</span>'
+    cmd = a["command"]
+    return (f'<button type="button" class="go copy" data-copy="{e(cmd)}" data-action="{a["type"]}"'
+            f' data-copied="{e(t["copied"].format(cmd=cmd, hint=a["hint"]))}"'
+            f' data-copy-failed="{e(t["copy_failed"].format(cmd=cmd, hint=a["hint"]))}"'
+            f' aria-label="{e(a["aria"])}" title="{e(a["tip"])}">{e(a["label"])}</button>')
+
+
+def alt_link(sig, t, redacted):
+    """A nudge or unblock card copies a message command, so its PR or page link stays one plain link under the reason."""
+    if redacted or not sig.get("link") or card_action(sig, redacted)[0] != "copy_message":
+        return ""
+    w = sig["ref"]
+    return (f'<a class="act-link" href="{e(sig["link"])}" target="_blank" rel="noopener noreferrer"'
+            f' aria-label="{e(t["act_aria_link"].format(w=w))}" title="{e(t["act_hint_link"].format(w=w))}">'
+            f'{e(t["act_link"])} →</a>')
 
 
 def spinning_bots(model):
@@ -290,7 +353,7 @@ def render_cards(model, t, clock, cards):
             f'<span class="kind">{e(signal_label(s["kind"], t, th))} · '
             f'<time title="{e(clock.stamp(since))}">{e(clock.rel(since))}</time></span>'
             f'<span class="title">{_work(s["ref"], s["title"])} <span class="who">· {who}</span></span>'
-            f'<span class="why">{e(card_reason(s, t, th, red))}</span></div>'
+            f'<span class="why">{e(card_reason(s, t, th, red))}</span>{alt_link(s, t, red)}</div>'
             f'{verb_button(s, t, red)}<span class="copied" role="status" aria-live="polite" hidden></span></li>')
     return f'<ol class="acts" aria-label="{e(t["acts_aria"])}">{"".join(lis)}</ol>'
 
@@ -559,7 +622,7 @@ def _inbox_text(model, t, clock, cards):
         sub = t["answer_sub_calm"].format(warn=tot["warn"], done=done)
     out = []
     for s in cards:
-        verb = t["verb_" + VERB[s["kind"]]]
+        act = action_text(s, t, red)
         title = s["title"] if s["title"] and s["title"] != s["ref"] else ""
         out.append({
             "kind_label": signal_label(s["kind"], t, th),
@@ -567,7 +630,9 @@ def _inbox_text(model, t, clock, cards):
             "ref": s["ref"],
             "title": _clip_text(title, TITLE_MAX),
             "reason": card_reason(s, t, th, red),
-            "verb": verb,
+            "verb": act["word"],
+            "action_label": act["label"],
+            "action_hint": act["hint"],
         })
     return {"answer": answer, "sub": sub, "cards": out, **_sections_text(model, t, clock)}
 
@@ -628,7 +693,7 @@ def inbox_view(model):
     red = model["redacted"]
     neutral = []
     for s in cards:
-        n = None if red else item_number(s.get("number"))
+        action, command = card_action(s, red)
         neutral.append({
             "kind": s["kind"],
             "verb": VERB[s["kind"]],
@@ -636,7 +701,8 @@ def inbox_view(model):
             "target": s.get("target"),
             "since": int(wait_start(s, model["now"])),
             "link": None if red else s.get("link"),
-            "command": ITEM_COMMAND.format(n=n) if n is not None else None,
+            "action": action,
+            "command": command,
         })
     text = {}
     for lang in LANGUAGES:

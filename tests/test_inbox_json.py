@@ -58,7 +58,8 @@ class InboxJson(unittest.TestCase):
         for c in view["cards"]:
             self.assertIn(c["verb"], ("answer", "nudge", "unblock"))
             self.assertIsInstance(c["since"], int)
-            self.assertRegex(c["command"] or "", r"^orca bot item show \d+$")
+            self.assertIn(c["action"], ("copy_view", "copy_message"))  # the demo has no links
+            self.assertRegex(c["command"] or "", r"^orca (bot item show \d+|orchestration send --to bot:[A-Za-z]+ --item \d+ .* --body <your message>)$")
 
     def test_sections_match_the_page(self):
         model = analyze(load_demo(), cfg())

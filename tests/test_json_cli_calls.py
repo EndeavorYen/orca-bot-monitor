@@ -130,6 +130,18 @@ class JsonCliCalls(unittest.TestCase):
         self.assertEqual([c for c in calls if c[0] != "git"], MAIN_JSON_CALLS)
         self.assertNotIn("spend", data)
 
+    def test_plain_json_runs_only_read_commands(self):
+        """The inbox buttons only copy commands; the monitor itself never writes to Orca (item 679)."""
+        code, data, calls = self.run_json()
+        self.assertEqual(code, 0, data)
+        reads = {("bot", "list"), ("bot", "item", "list"), ("bot", "item", "show"), ("automations", "list"),
+                 ("automations", "runs"), ("orchestration", "worker-list"), ("orchestration", "worker-show")}
+        orca = [c for c in calls if c[0] != "git"]
+        self.assertEqual(len(orca), len(MAIN_JSON_CALLS))  # the buttons added no call
+        for call in orca:
+            self.assertTrue(any(call[:len(r)] == r for r in reads), call)
+        self.assertFalse([c for c in calls if {"send", "comment", "set", "done", "cancel", "link", "reassign", "add"} & set(c[:3])])
+
     def test_spend_is_opt_in_and_reads_what_only_spend_needs(self):
         code, data, calls = self.run_json("--spend")
         self.assertEqual(code, 0, data)
