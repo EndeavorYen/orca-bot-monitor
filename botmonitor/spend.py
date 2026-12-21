@@ -8,9 +8,10 @@ Design: docs/design/manager-view.md §3 (definitions), §6 M-2 and §7 (D1-D8). 
 
 and three small optional inputs the snapshot cannot give:
 
-    spin       the S1-S3 idle-spinning windows (PR-4 adds the real source). Without it the
-               model says ``spin_source: unavailable`` and the spinning bucket is "not evaluated":
-               never "no spinning".
+    spin       the S1-S3 idle-spinning windows (``spin_windows`` takes them from the view model's
+               ``history`` rules). They are the hits of now, not a record of past spinning.
+               Without it the model says ``spin_source: unavailable`` and the spinning bucket is
+               "not evaluated": never "no spinning".
     handoffs   formal bot-to-bot handoffs (``bot_requests`` and the like).
     commits    ``commits(worktree_path, since_ms, until_ms) -> int | None`` (``git_commits`` reads git).
 
@@ -41,7 +42,6 @@ DAY_MS = 24 * HOUR_MS
 REDUNDANCY_DAYS = 30            # "cost, no delivery", overlap and "no work" always look this far (D2)
 RUNS_LISTED_DAYS = 7            # source.collect lists automation runs this far back
 NO_PR_ROLES = ("research", "review")   # owner-declared (config ``bots``); their L1 "done" counts as delivered (D8)
-EVIDENCE_KINDS = ("pr", "url", "file")  # a done item with one of these links is L2 (something to check)
 GIT_TIMEOUT = 10
 GIT_LOG_LIMIT = 500
 
@@ -93,6 +93,34 @@ def git_commits(path, since_ms, until_ms):
     return sum(1 for t in stamps if since_ms <= t <= until_ms)
 
 
+def spin_windows(view, snap):
+    """The S1-S3 hits of the view model (``history``) as ``build(spin=...)`` windows, or None when
+    the view has no spin model.
+
+    S1 and S2 are about the bot (item None): from the start of the S1 window to now, and from the
+    first to the last failure in S2's streak. S3 is about one item, from its first counted attempt
+    to now; it is left out when that item's events could not be read, because a status change may
+    have restarted the count."""
+    bots = view.get("bots") if isinstance(view, dict) else None
+    if not isinstance(bots, list) or not all(isinstance(b, dict) and isinstance(b.get("spin"), dict) for b in bots):
+        return None
+    known = snap.get("events") or {}
+    out = []
+    for b in bots:
+        for hit in b["spin"].get("hits") or []:
+            rule = hit.get("rule")
+            if rule == "S1":
+                item, start, end = None, hit.get("since"), None
+            elif rule == "S2":
+                item, start, end = None, hit.get("first_at"), hit.get("last_at")
+            elif rule == "S3" and hit.get("uid") in known:
+                item, start, end = hit["uid"], hit.get("first_at"), None
+            else:
+                continue
+            out.append({"bot": b.get("id"), "item": item, "start": start, "end": end})
+    return out
+
+
 def records_from_usage(keep):
     """({records}, {dispatch windows}) from the dict ``usage.build(keep=...)`` filled.
 
@@ -127,22 +155,17 @@ def _pct(part, whole):
     return round(100.0 * part / whole, 1) if whole else None
 
 
-def _link_time(link):
-    """When a link was added or started (ms), or None: most links carry no time at all."""
+def _link_time(link, evs):
+    """When a link was added or started (ms), or None. PR, URL and file links carry no time: it is
+    that of the newest ``linked`` / ``made`` event that added them."""
     if link.get("kind") == "dispatch":
         return usage.any_ms(link.get("startedAt"))
-    return usage.any_ms(link.get("createdAt") or link.get("addedAt"))
-
-
-def _dispatch_has_pr(link):
-    info = link.get("pr")
-    return isinstance(info, dict) and bool(info.get("ref") or info.get("url"))
-
-
-def _evidence_links(item):
-    """Links that are something to check: PR / URL / file links, and dispatches that carry a PR."""
-    return [l for l in item.get("links") or []
-            if l.get("kind") in EVIDENCE_KINDS or (l.get("kind") == "dispatch" and _dispatch_has_pr(l))]
+    own = usage.any_ms(link.get("createdAt") or link.get("addedAt"))
+    if own is not None:
+        return own
+    added = f"{link.get('kind')}:{link.get('ref')}"
+    times = [e.get("at") for e in evs or [] if added in (e.get("links") or ()) and e.get("at")]
+    return max(times) if times else None
 
 
 class _Agg:
@@ -179,8 +202,8 @@ class _Agg:
 
 
 def _events_of(events, uid):
-    """The item's compact events, or None when the snapshot has none for it (only open Planned /
-    In progress items are fetched)."""
+    """The item's compact events, or None when the snapshot has none for it (``source._events`` says
+    which items are fetched)."""
     evs = events.get(uid)
     return sorted(evs, key=lambda e: e.get("at") or 0) if isinstance(evs, list) else None
 
@@ -199,7 +222,7 @@ def _facts(item, bot_id, role, evs, now):
     """Structured facts about one item (design §3.2, §3.4). Nothing here reads free text."""
     status = item.get("status")
     prs = history.item_prs(item)
-    links = _evidence_links(item)
+    links = history.evidence_links(item)
     level = None
     if status == "done":
         level = "L3" if any(p.get("state") == "merged" for p in prs) else "L2" if links else "L1"
@@ -246,7 +269,7 @@ def _progress(f, start, end):
     if any(e.get("kind") == "status" and e.get("actor") not in ("owner", "orca", "") and start <= (e.get("at") or 0) <= end
            for e in evs or []):
         return True
-    times = [_link_time(l) for l in _evidence_links(f["item"])]
+    times = [_link_time(l, evs) for l in history.evidence_links(f["item"])]
     if any(t is not None and start <= t <= end for t in times):
         return True
     if evs is None or any(t is None for t in times):
@@ -355,7 +378,7 @@ def _busy(c, f, spend, median, start, end, days, bot):
             "median_per_item": round(median, 6) if c.priced else median, "multiple": multiple, "amount": amount}
     moved = [e for e in evs if e.get("kind") == "status" and (e.get("at") or 0) >= first]
     ev_c = {"met": not moved, "status_events": len(moved), "since": first}
-    fresh = [l for l in _evidence_links(f["item"]) if (_link_time(l) is None or _link_time(l) >= first)]
+    fresh = [t for t in (_link_time(l, evs) for l in history.evidence_links(f["item"])) if t is None or t >= first]
     ev_d = {"met": not fresh, "new_links": len(fresh)}
     evidence = {"a": ev_a, "b": ev_b, "c": ev_c, "d": ev_d, "e": None}
     if f["role"] in NO_PR_ROLES:
@@ -694,7 +717,6 @@ def _labels_status(c):
         return "evaluated" if why is None else f"not_evaluated:{why}"
 
     open_items = [f for f in c.facts.values() if f["status"] in ("planned", "in_progress")]
-    closed = [f for f in c.facts.values() if f["status"] in ("done", "canceled")]
     git = (c.commits is not None, "git_source_unavailable")
     ages = any(usage.any_ms(b.get("createdAt")) is not None for b in c.bots)
     days = REDUNDANCY_DAYS
@@ -720,9 +742,10 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
     exists (``spin_source: unavailable``). ``handoffs``: list of {"bots": [id, id]}, or None.
     ``commits``: ``commits(path, since_ms, until_ms)``, or None. ``read_days``: how far back the logs
     were read. ``closed_item_days`` / ``runs_days``: how far back closed items and automation runs are
-    listed (default: what the source lists)."""
+    listed (default: what the snapshot says, else what the page lists)."""
+    from .source import CLOSED_ITEM_DAYS, all_items   # source imports history; keep spend free of the CLI
     if closed_item_days is None:
-        from .source import CLOSED_ITEM_DAYS as closed_item_days
+        closed_item_days = snap.get("closed_item_days") or CLOSED_ITEM_DAYS
     c = _Ctx()
     c.snap, c.cfg, c.now = snap, cfg, int(now or snap.get("now") or time.time() * 1000)
     c.th = cfg.get("thresholds") or {}
@@ -742,12 +765,13 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
     events = snap.get("events") or {}
     c.facts = {}
     for b in c.bots:
-        for item in (snap.get("items") or {}).get(b["id"]) or []:
+        for item in all_items(snap, b["id"]):
             if item.get("uid"):
                 c.facts[item["uid"]] = _facts(item, b["id"], c.roles.get(b.get("name")), _events_of(events, item["uid"]), c.now)
-    closed = [f for f in c.facts.values() if f["status"] in ("done", "canceled")]
-    # Who closed an item is known only from its events, which the source reads for open items.
-    c.closer_ok = not closed or any(f["events"] is not None for f in closed)
+    # Who closed an item is known only from its events. Only canceled items and done ones with
+    # nothing to check need it (and only those are fetched).
+    needing = [f for f in c.facts.values() if f["status"] == "canceled" or f["level"] == "L1"]
+    c.closer_ok = not needing or any(f["events"] is not None for f in needing)
     c.records = []
     for r in records:
         cost = usage.message_cost(prices, r.get("model"), r.get("variant"), r["tokens"]) if c.priced else None

@@ -97,6 +97,12 @@ def _has_pr(link):
     return isinstance(info, dict) and bool(info.get("ref") or info.get("url"))
 
 
+def evidence_links(item):
+    """Links that are something to check: PR / URL / file links, and dispatches that carry a PR."""
+    return [l for l in item.get("links") or []
+            if l.get("kind") in rules.EVIDENCE_KINDS or (l.get("kind") == "dispatch" and _has_pr(l))]
+
+
 def _note(red, value, n):
     """Free text through the same clean / clip path as every other note;
     None when redacted, empty or not text."""
@@ -298,7 +304,8 @@ def _spin(bot, items, snap, ctx):
                  and l.get("startedAt") and counted(l["startedAt"])]
         if len(tries) >= spin_attempts:
             tries.sort(key=lambda l: l.get("startedAt") or 0)
-            hits.append({"rule": "S3", "kind": "attempts", "ref": red.item_ref(i), "title": red.item_title(i),
+            hits.append({"rule": "S3", "kind": "attempts", "uid": i.get("uid"),
+                         "ref": red.item_ref(i), "title": red.item_title(i),
                          "attempts": len(tries), "window_hours": 2 * window_h, "since": start,
                          "reset_by_owner": restart == "owner", "restart": restart,
                          "states": [l.get("state") or "" for l in tries],
