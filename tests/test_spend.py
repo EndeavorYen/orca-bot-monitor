@@ -284,7 +284,8 @@ class BucketTests(SpendCase):
         self.assertEqual(p["buckets"]["direction_changed"]["waste"], "no")
         self.assertEqual(p["buckets"]["waiting_on_you"]["waste"], "no")
         self.assertEqual(p["buckets"]["canceled_unknown"]["waste"], "unknown")
-        # Waste candidates: bot-canceled + no progress; spinning is not evaluated without a source.
+        # Waste candidates: no progress only. Bot-canceled is not evaluated while who closed c3 is unread
+        # (strict default), and spinning is not evaluated without a source.
         self.assertEqual(p["waste"]["candidate_tokens"], 800)
         self.assertEqual(p["waste"]["not_evaluated"], ["spinning", "canceled_by_bot", "direction_changed"])
 
@@ -320,7 +321,8 @@ class BucketTests(SpendCase):
         p = m["periods"]["7d"]
         self.assertEqual(m["spin_source"], "provided")
         self.assertEqual(p["buckets"]["spinning"]["status"], "evaluated")
-        # Delivered work stays delivered; every other attributed message of the bot spun in that window.
+        # Delivered work stays delivered; a bot-wide window takes only no-progress spend (strict default),
+        # so only the not-moving message spun.
         self.assertEqual(p["buckets"]["delivered"]["total_tokens"], 100)
         self.assertEqual(p["buckets"]["spinning"]["total_tokens"], 800)
         self.assertEqual(sum(b["total_tokens"] for b in p["buckets"].values()), p["attributed"]["total_tokens"])
@@ -831,7 +833,7 @@ class CannotTellTests(SpendCase):
         self.assertEqual(week["waste"]["unknown_tokens"], 60000 + 3000 + 900 + 200)
         reasons = {(c["label"], c["reason"]) for c in m["redundancy"]["checked_not_flagged"]}
         self.assertIn(("overlap", "handoff_unverifiable"), reasons)
-        self.assertEqual({c["reason"] for c in week["checked_not_flagged"]} - {"closer_unverifiable", "link_time_unknown"}, set())
+        self.assertEqual({c["reason"] for c in week["checked_not_flagged"]}, {"closer_unverifiable", "link_time_unknown"})
 
 
 # ---------------------------------------------------------------- guardrails

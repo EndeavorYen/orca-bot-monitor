@@ -220,6 +220,29 @@
     var where = from && from.closest && from.closest("#sec-spin") ? "#sec-spin" : "#sec-team";
     return where + ' [data-bot="' + esc(name) + '"]';
   }
+  // Opened from the spend statement (#bot=..&flag=..&back=..): the panel names the flag, and closing it
+  // goes back to the statement. "back" must be the statement page itself, never another address.
+  function fromSpend() {
+    var h = (location.hash || "").replace(/^#/, "");
+    var f = /(?:^|&)flag=([^&]*)/.exec(h), b = /(?:^|&)back=([^&]*)/.exec(h);
+    if (!f || !b) return null;
+    try {
+      var back = decodeURIComponent(b[1]);
+      if (!/^(?:spend|spend(?:\.[A-Za-z-]+)?\.html)(?:\?period=(?:7d|30d))?(?:#look-\d+-\d+)?$/.test(back)) return null;
+      return { flag: decodeURIComponent(f[1]).slice(0, 300), back: back };
+    } catch (err) { return null; }
+  }
+  function markFrom(p, spend) {
+    var old = p.querySelector(".bp-from");
+    if (old) old.parentNode.removeChild(old);
+    if (!spend) return;
+    var note = document.createElement("p");
+    note.className = "bp-from";
+    note.setAttribute("role", "note");
+    note.textContent = spend.flag;
+    var head = p.querySelector(".bp-head");
+    head.parentNode.insertBefore(note, head.nextSibling);
+  }
   function setHash(value) {
     try { history.replaceState(null, "", value ? "#bot=" + encodeURIComponent(value) : location.pathname + location.search); } catch (err) { /* file:// quirks */ }
   }
@@ -236,7 +259,9 @@
     setInert(true);
     var real = p.getAttribute("data-panel-for");
     var same = quiet && panelState && panelState.name === real;  // a live refresh re-shows the same panel
-    panelState = { name: real, opener: same ? panelState.opener : openerFor(real, from) };
+    var spend = same ? panelState.spend : (from ? null : fromSpend());
+    panelState = { name: real, opener: same ? panelState.opener : openerFor(real, from), spend: spend };
+    markFrom(p, spend);
     hideTip();
     hideNotes(null);
     if (!quiet) { setHash(real); p.querySelector("[data-bp-close]").focus({ preventScroll: true }); }
@@ -250,6 +275,7 @@
     var scrim = document.querySelector("[data-scrim]");
     if (scrim) scrim.hidden = true;
     setInert(false);
+    if (st.spend) { location.href = st.spend.back; return; }
     if (botFromHash() !== null) setHash(null);
     if (restoreFocus) {
       var back = document.querySelector(st.opener) || document.querySelector('#sec-team [data-bot="' + esc(st.name) + '"]');

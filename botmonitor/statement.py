@@ -15,6 +15,7 @@ language. ``demo_inputs`` builds the made-up demo statement from ``demo/spend.js
 import copy
 import json
 import os
+import re
 
 from . import spend
 from .i18n import SWITCH_TO, spend_strings, strings
@@ -54,10 +55,26 @@ def _pending(spend_model, usage_model):
     return {"closers": closers, "lookups": lookups, "logs": logs, "total": closers + lookups + logs}
 
 
+# Taken out of done_means and close_note before the inbox's own cleaning (``rules.clean_note``): whole
+# UUIDs first (the hash rule would leave pieces of one), then what points at a person or a machine.
+NOTE_SCRUB = [
+    re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+    re.compile(r"\bfile:/{2,3}\S*", re.I),
+    re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+    re.compile(r"(?<![\w/])[A-Za-z]:[\\/][^\s,;，。；)）]*"),
+    re.compile(r"\\\\[^\s,;，。；)）]+"),
+    re.compile(r"(?<![\w.])(?:~|/home|/Users|/root)/[^\s,;，。；)）]*"),
+    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}"),
+]
+
+
 def _safe_note(text):
-    """A free-text note as the page shows notes: links, ids and hashes taken out, clipped."""
+    """A free-text note as the page shows notes: links, ids, hashes, emails, paths and key-like
+    strings taken out, clipped."""
     if not isinstance(text, str):
         return None
+    for rx in NOTE_SCRUB:
+        text = rx.sub("", text)
     return _clip_text(clean_note(text), NOTE_MAX) or None
 
 
@@ -130,11 +147,18 @@ def _count(row):
 
 
 class _Fmt:
-    """Money when there is a price table, tokens when there is not."""
+    """Money when the price table prices what was used, tokens when it does not.
 
-    def __init__(self, spend_model, t):
+    A price table that prices none of the period's tokens is the same as no price table: the page
+    shows tokens, never $0. With some tokens priced, every row that holds unpriced tokens says so."""
+
+    def __init__(self, spend_model, p, t):
         prices = spend_model.get("prices") or {}
-        self.priced = bool(prices.get("configured"))
+        self.configured = bool(prices.get("configured"))
+        total = p["total"]
+        priced_tokens = _count(total) - int(total.get("unpriced_tokens") or 0)
+        self.priced = self.configured and (priced_tokens > 0 or not _count(total))
+        self.uncovered = self.configured and not self.priced
         self.currency = prices.get("currency")
         self.t = t
 
@@ -146,10 +170,21 @@ class _Fmt:
             return row.get("cost") or 0.0
         return _count(row)
 
+    def unpriced(self, row):
+        """Tokens of the row that the price table does not price (0 in token mode)."""
+        return int((row or {}).get("unpriced_tokens") or 0) if self.priced else 0
+
+    def has(self, row):
+        return bool(self.value(row) or self.unpriced(row))
+
     def amount(self, row, exact=True):
-        if self.priced:
-            return _money((row or {}).get("cost") or 0.0, self.currency, exact)
-        return self.t("spent_tokens", tokens=_tokens(_count(row), self.t))
+        if not self.priced:
+            return self.t("spent_tokens", tokens=_tokens(_count(row), self.t))
+        cost, unpriced = (row or {}).get("cost") or 0.0, self.unpriced(row)
+        if unpriced and not cost:
+            return self.t("unpriced_only", tokens=_tokens(unpriced, self.t))
+        money = _money(cost, self.currency, exact)
+        return self.t("unpriced_plus", money=money, tokens=_tokens(unpriced, self.t)) if unpriced else money
 
     def money(self, value, exact=True):
         return _money(value or 0.0, self.currency, exact) if self.priced else _tokens(value, self.t)
@@ -179,7 +214,8 @@ def _why(code, entry, t, fmt):
         return t["why_unknown"]
     if code == "waiting_on_you":
         if fmt.priced and entry.get("waiting_on_you_cost") is not None:
-            return t[key].format(money=fmt.money(entry["waiting_on_you_cost"]))
+            return t[key].format(money=fmt.amount({"cost": entry["waiting_on_you_cost"],
+                                                   "unpriced_tokens": entry.get("waiting_on_you_unpriced_tokens")}))
         return t["why_waiting_on_you_tokens"]
     if code in ("delivery_history_incomplete", "runs_history_incomplete"):
         return t[key].format(days=entry.get("listed_days", "?"))
@@ -193,39 +229,55 @@ def _ne(code, t):
     return t[key] if key in t else t["ne_unknown"]
 
 
+def _share(value, total):
+    return _pct_text(100.0 * value / total) if total and value else "0"
+
+
 # ---------------------------------------------------------------- sections
 
+def _delivery_parts(d, t):
+    """"34 delivered = 28 merged + 3 with a PR or link, not merged + 3 said done by a research bot":
+    the parts do not overlap and add up to the headline's count."""
+    merged, research = d["L3"], d.get("l1_counted_as_delivered") or 0
+    linked = d["L2"] - d["L3"]
+    parts = [t(k, n=n) for k, n in (("part_merged", merged), ("part_linked", linked), ("part_research", research)) if n]
+    return t("delivered_parts", n=d["delivered"], parts=t["part_plus"].join(parts)) if parts else ""
+
+
 def _headline(pm, p, t, fmt, clock, first=""):
-    delivered = p["delivery"]["delivered"]
+    d = p["delivery"]
+    delivered = d["delivered"]
     total = p["total"]
     spent_any = (total.get("total_tokens") or 0) > 0
-    if pm["pending"]["total"]:
-        what = (t("head_so_far_money", money=fmt.money(total.get("cost"), exact=False), n=delivered) if fmt.priced
-                else t("head_so_far_tokens", tokens=_tokens(total.get("total_tokens"), t), n=delivered))
-        head = t("head_collecting", n=pm["pending"]["total"])
-        lede = t("head_so_far", what=what)
-        cls = "collecting"
-    elif not spent_any and not delivered:
-        head, lede, cls = t["head_none"], "", "calm"
+    if not spent_any and not delivered:
+        head = t["head_none"]
     elif fmt.priced:
-        head, lede, cls = t("head_spent", money=fmt.money(total.get("cost"), exact=False), n=delivered), "", "calm"
+        head = t("head_spent", money=fmt.money(total.get("cost"), exact=False), n=delivered)
     else:
-        head, lede, cls = t("head_tokens", tokens=_tokens(total.get("total_tokens"), t), n=delivered), "", "calm"
+        head = t("head_tokens", tokens=_tokens(total.get("total_tokens"), t), n=delivered)
+    unpriced = fmt.unpriced(total)
+    small = f' <small class="s-unp">{e(t("head_unpriced", tokens=_tokens(unpriced, t)))}</small>' if unpriced else ""
+    # Still collecting: the answer stays, with a tag that it is not final (details in the note below).
+    tag = f'<p class="s-tag" role="status">{e(t["collecting_tag"])}</p>' if pm["pending"]["total"] else ""
+    parts = _delivery_parts(d, t)
+    parts_html = f'<p class="s-parts" title="{e(t["delivered_basis"])}">{e(parts)}</p>' if parts else ""
     prices = pm["spend"].get("prices") or {}
     notes = [t("range", start=clock.day(p["start"]), end=clock.day(p["end"]))]
-    if not prices.get("configured"):
+    warn = ""
+    if not fmt.configured:
         warn = f'<p class="st-note">{e(t["prices_none"])}</p>'
+    elif fmt.uncovered:
+        warn = f'<p class="st-warn" role="note">{e(t["prices_cover_none"])}</p>'
     else:
         notes.append(t("estimate", date=prices["as_of"]) if prices.get("as_of") else t["estimate_no_date"])
-        warn = (f'<p class="st-warn" role="note">{e(t("prices_stale", date=prices.get("as_of") or "?"))}</p>'
-                if prices.get("stale") else "")
-    unpriced = total.get("unpriced_tokens") or 0
-    if fmt.priced and unpriced:
+    if fmt.configured and prices.get("stale"):
+        warn += f'<p class="st-warn" role="note">{e(t("prices_stale", date=prices.get("as_of") or "?"))}</p>'
+    if unpriced:
         warn += f'<p class="st-note">{e(t("unpriced", tokens=_tokens(unpriced, t)))}</p>'
-    lede_html = f'<p class="s-lede">{e(lede)}</p>' if lede else ""
-    return (f'<section class="st-head {cls}" aria-labelledby="st-h-{p["days"]}">'
-            f'<h1 id="st-h-{p["days"]}">{e(head)}</h1>{lede_html}{first}'
-            f'<p class="s-range">{e(" · ".join(notes))}</p>{warn}</section>')
+    cls = "collecting" if pm["pending"]["total"] else "calm"
+    return (f'<section class="st-head {cls}" aria-labelledby="st-h-{p["days"]}">{tag}'
+            f'<h1 id="st-h-{p["days"]}">{e(head)}{small}</h1>{parts_html}'
+            f'<p class="s-range">{e(" · ".join(notes))}</p>{first}{warn}</section>')
 
 
 def _collecting(pm, t):
@@ -247,17 +299,30 @@ def _bucket_status_text(row, t):
     return ""
 
 
+CANDIDATES = tuple(n for n, w in spend.BUCKETS if w == "candidate")
+
+
+def _waste(p, fmt):
+    """(value, unpriced tokens, share of the headline in %) of the waste candidates that were checked."""
+    w = p["waste"]
+    names = w.get("candidate_buckets") or []
+    value = sum(fmt.value(p["buckets"][n]) for n in names)
+    unpriced = sum(fmt.unpriced(p["buckets"][n]) for n in names)
+    return value, unpriced, _share(value, fmt.value(p["total"]))
+
+
 def _kpis(pm, p, t, fmt):
     d = p["delivery"]
     delivered = d["delivered"]
-    att = p["attributed"]
-    if delivered and fmt.priced and att.get("cost") is not None:
-        per = _money(att["cost"] / delivered, fmt.currency)
-    elif delivered and not fmt.priced:
-        per = _tokens(att.get("total_tokens", 0) // delivered, t)
+    total = p["total"]
+    # The headline's own numbers: headline spend ÷ headline deliveries, so the two always agree.
+    if delivered and fmt.priced:
+        per = _money((total.get("cost") or 0.0) / delivered, fmt.currency)
+    elif delivered:
+        per = _tokens(_count(total) // delivered, t)
     else:
         per = t["kpi_per_delivery_none"]
-    per_note = t("kpi_delivered_note", merged=d["L3"], checkable=d["L2"])
+    per_note = t["kpi_per_delivery_note"] + (t["kpi_unpriced_left_out"] if fmt.unpriced(total) else "")
     cells = [(t["kpi_per_delivery"] if fmt.priced else t["kpi_per_delivery_tokens"], per, per_note, "")]
     for key, name in (("kpi_spinning", "spinning"), ("kpi_waiting", "waiting_on_you")):
         row = p["buckets"][name]
@@ -266,17 +331,16 @@ def _kpis(pm, p, t, fmt):
         else:
             note = t("kpi_partial", why=_ne(row.get("reason"), t)) if row.get("status") == "partial" else ""
             cells.append((t[key], fmt.amount(row), note, ""))
-    cov = p["coverage"]
-    cov_note = t("kpi_coverage", pct=_pct_text(cov["pct"])) if cov.get("pct") is not None else t["kpi_coverage_none"]
-    cells.append((t["kpi_unattributed"], fmt.amount(p["unattributed"]), cov_note, "warn" if p["low_coverage"] else ""))
+    value, unpriced, pct = _waste(p, fmt)
+    amount = fmt.amount({"cost": value, "unpriced_tokens": unpriced} if fmt.priced else {"total_tokens": value})
+    missing = [t["b_" + n] for n in CANDIDATES if p["buckets"][n].get("status") == "not_evaluated"]
+    note = (t("kpi_waste_share", pct=pct) + t["kpi_waste_note"]
+            + (t("kpi_waste_missing", what=t["list_sep"].join(missing)) if missing else ""))
+    cells.append((t["kpi_waste"], amount, note, "waste"))
     out = "".join(f'<div class="s-kpi{" s-" + cls if cls else ""}"><div class="s-l">{e(label)}</div>'
                   f'<div class="s-v">{e(value)}</div><div class="s-n">{e(note)}</div></div>'
                   for label, value, note, cls in cells)
-    warn = ""
-    if p["low_coverage"]:
-        warn = (f'<p class="st-warn" role="note">'
-                f'{e(t("low_coverage", pct=_pct_text(cov["pct"]), min=_pct_text(cov["min_pct"])))}</p>')
-    return f'<div class="s-kpis" role="group" aria-label="{e(t["kpi_aria"])}">{out}</div>{warn}'
+    return f'<div class="s-kpis" role="group" aria-label="{e(t["kpi_aria"])}">{out}</div>'
 
 
 def _pct_text(value):
@@ -290,44 +354,68 @@ def _where(pm, p, t, fmt):
     total_value = fmt.value(p["total"])
     for name in BAR:
         row = p["unattributed"] if name == "unattributed" else p["buckets"][name]
-        value = fmt.value(row)
         status = "evaluated" if name == "unattributed" else row.get("status")
-        if not value and status == "evaluated":
+        if not fmt.has(row) and status == "evaluated":
             continue
-        rows.append((name, row, value, status))
+        rows.append((name, row, fmt.value(row), status))
     head = t["where_h"] if fmt.priced else t["where_h_tokens"]
-    if not rows:
+    if not rows or not fmt.has(p["total"]):
         return f'<h2>{e(head)}</h2><div class="s-card"><p class="s-none">{e(t["head_none"])}</p></div>'
-    segs = "".join(
-        f'<span class="s-seg b-{name}" style="width:{100.0 * value / total_value:.2f}%"></span>'
-        for name, _row, value, _st in rows if value and total_value)
-    bar = (f'<div class="s-bar" role="img" aria-label="{e(t["bar_aria"])}">{segs}</div>' if segs else "")
+    shown = [(name, row, value) for name, row, value, _st in rows if value and total_value]
+    segs = "".join(f'<span class="s-seg b-{name}" style="width:{100.0 * value / total_value:.2f}%"'
+                   f' title="{e(t["b_" + name])} · {e(fmt.amount(row))}"></span>' for name, row, value in shown)
+    bar = f'<div class="s-bar" role="img" aria-label="{e(t["bar_aria"])}">{segs}</div>' if segs else ""
+    # The waste candidates sit side by side on the bar: one bracket under them says what they add up to.
+    waste_value, _unpriced, waste_pct = _waste(p, fmt)
+    brace = ""
+    if bar and waste_value:
+        before = sum(v for n, _r, v in shown[:next(i for i, s in enumerate(shown) if s[0] in CANDIDATES)])
+        left = 100.0 * before / total_value
+        brace = (f'<div class="s-brace" aria-hidden="true" style="margin-left:{left:.2f}%;'
+                 f'width:{100.0 * waste_value / total_value:.2f}%"></div>'
+                 f'<p class="s-brace-l" aria-hidden="true" style="padding-left:min({left:.2f}%,calc(100% - 12em))">'
+                 f'{e(t("waste_brace", pct=waste_pct))}</p>')
     lis = []
     for name, row, value, status in rows:
         pct = f"{100.0 * value / total_value:.0f}%" if total_value and value else ""
         extra = _bucket_status_text(row, t) if name != "unattributed" else ""
-        amount = fmt.amount(row) if value or status == "evaluated" else ""
-        lis.append(f'<li class="{"s-ne" if status == "not_evaluated" else ""}"><span class="s-sw b-{name}" aria-hidden="true"></span>'
+        amount = fmt.amount(row) if fmt.has(row) or status == "evaluated" else ""
+        cls = " ".join(c for c in ("s-ne" if status == "not_evaluated" else "",
+                                   "s-cand" if name in CANDIDATES and status != "not_evaluated" else "") if c)
+        lis.append(f'<li class="{cls}"><span class="s-sw b-{name}" aria-hidden="true"></span>'
                    f'<span class="s-lk">{e(t["b_" + name])}{f"<small>{e(extra)}</small>" if extra else ""}</span>'
                    f'<b>{e(amount)}</b><span class="s-pc">{e(pct)}</span></li>')
-    w = p["waste"]
+    # The legend adds up to the headline: same total, unpriced tokens named, never counted as 0.
+    total_line = f'<p class="s-total">{e(t("where_total", amount=fmt.amount(p["total"])))}</p>'
     note = ""
-    if fmt.priced and w.get("candidate_cost"):
-        note = f'<p class="s-note">{e(t("waste_note", money=fmt.money(w["candidate_cost"]), pct=_pct_text(w.get("candidate_share_pct"))))}</p>'
-    elif not fmt.priced and w.get("candidate_tokens"):
-        note = f'<p class="s-note">{e(t("waste_note", money=_tokens(w["candidate_tokens"], t), pct=_pct_text(w.get("candidate_share_pct"))))}</p>'
-    return f'<h2>{e(head)}</h2><div class="s-card s-where">{bar}<ul class="s-legend">{"".join(lis)}</ul>{note}</div>'
+    if waste_value:
+        note = f'<p class="s-note">{e(t("waste_note", money=fmt.money(waste_value), pct=waste_pct))}</p>'
+    cov = p["coverage"]
+    un = p["unattributed"]
+    if p["low_coverage"]:
+        cov_line = (f'<p class="st-warn" role="note">'
+                    f'{e(t("low_coverage", pct=_pct_text(cov["pct"]), min=_pct_text(cov["min_pct"])))}</p>')
+    elif fmt.has(un):
+        cov_line = (f'<p class="s-note s-unattr">{e(t("unattr_line", amount=fmt.amount(un), pct=_share(fmt.value(un), total_value)))}'
+                    f' · {e(t("kpi_coverage", pct=_pct_text(cov["pct"])))}</p>')
+    else:
+        cov_line = ""
+    return (f'<h2>{e(head)}</h2><div class="s-card s-where">{bar}{brace}<ul class="s-legend">{"".join(lis)}</ul>'
+            f'{total_line}{note}{cov_line}</div>')
 
 
 def _label_name(label, t):
     return t[f"label_{label}"]
 
 
-def _bot_link(pm, bot_id, t, inbox_href):
+def _bot_link(pm, bot_id, t, inbox_href, flag=None, back=None):
+    """The bot's panel in the inbox. From a flag, the panel names the flag and closing it comes back here."""
     name = pm["bots"].get(bot_id) or ""
     if not name:
         return ""
     href = f"{inbox_href}#bot={_quote(name)}"
+    if flag and back:
+        href += f"&flag={_quote(flag)}&back={_quote(back)}"
     return (f'<a class="linkbtn" href="{e(href)}" aria-label="{e(t("open_bot_aria", bot=name))}">'
             f'{e(t("open_bot", bot=name))} →</a>')
 
@@ -351,7 +439,7 @@ def _task_action(pm, uid, t, t_main):
     w = _ref(pm, uid, t_main)
     return (f'<button type="button" class="linkbtn copy" data-copy="{e(cmd)}"'
             f' data-copied="{e(t("copied", cmd=cmd, w=w))}" data-copy-failed="{e(t("copy_failed", cmd=cmd, w=w))}"'
-            f' aria-label="{e(t("copy_task_aria", w=w))}">{e(t["copy_task"])}</button>')
+            f' aria-label="{e(t("copy_task_aria", w=w))}">{e(t("copy_task", w=w))}</button>')
 
 
 def _evidence(entry, pm, t, fmt, clock):
@@ -362,7 +450,8 @@ def _evidence(entry, pm, t, fmt, clock):
         median = a.get("median_per_item") or 0
         value = a.get("value") or 0
         # The item's own spend is one of the values the median is taken over, so it is never 0 here.
-        lines = [t("ev_cost_multiple", money=fmt.money(value), x=f"{value / median:.1f}" if median else "?")]
+        lines = [t("ev_cost_multiple", money=fmt.amount(entry) if fmt.priced else fmt.money(value),
+                   x=f"{value / median:.1f}" if median else "?")]
         since = clock.day(b["since"]) if b.get("since") else "?"
         lines.append(t("ev_dispatches_reset" if b.get("reset_by_owner") else "ev_dispatches", n=b.get("dispatches", 0), since=since))
         if c.get("met"):
@@ -416,20 +505,28 @@ def _who(pm, x):
     return " ↔ ".join(pm["bots"].get(b) or "" for b in bots if b)
 
 
-def _first_look(pm, p, entries, t, fmt):
-    """The first thing worth a look, inside the headline card: on a phone the list itself is below
-    the first screen, so its first entry is named here with a link down to its evidence."""
+def _first_look(pm, p, entries, t, fmt, clock):
+    """The first thing worth a look, summed up inside the headline card (label, bot, amount, first
+    evidence), so it is on the first screen; the link goes down to the full entry."""
     if not entries:
         return ""
     x, _ = entries[0]
     parts = [_label_name(x["label"], t), _who(pm, x)]
-    if fmt.value(x):
+    if fmt.has(x):
         parts.append(fmt.amount(x))
-    return (f'<p class="st-first"><a href="#look-{p["days"]}-1">{e(t("first_look", what=" · ".join(parts)))} ↓</a></p>')
+    ev = _evidence(x, pm, t, fmt, clock)
+    ev_html = f'<p class="s-first-ev">{e(ev[0])}</p>' if ev else ""
+    return (f'<div class="st-first"><a href="#look-{p["days"]}-1">{e(t("first_look", what=" · ".join(parts)))} ↓</a>'
+            f'{ev_html}</div>')
 
 
-def _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries):
-    head = t("look_h", n=len(entries)) if entries else t["look_none"]
+def _flag_text(pm, x, t, t_main, fmt):
+    """What the bot panel says when it is opened from this entry."""
+    what = [w for w in (_ref(pm, x.get("item"), t_main) if x.get("item") else "", fmt.amount(x) if fmt.has(x) else "") if w]
+    return t("spend_banner", label=_label_name(x["label"], t), what=" · ".join(what) or _who(pm, x))
+
+
+def _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries, ne_rows, self_href):
     lis = []
     for i, (x, is_30d) in enumerate(entries, 1):
         label = x["label"]
@@ -437,42 +534,71 @@ def _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries):
         who = e(_who(pm, x))
         uid = x.get("item")
         work = _work(pm, uid, t_main) if uid else ""
-        value = fmt.value(x)
-        amount = f' · <span class="s-amt">{e(fmt.amount(x))}</span>' if value else ""
+        amount = f' · <span class="s-amt">{e(fmt.amount(x))}</span>' if fmt.has(x) else ""
         span = f' · <span class="s-span">{e(t["look_30d"])}</span>' if is_30d else ""
-        acts = (_task_action(pm, uid, t, t_main) if uid else "") + "".join(_bot_link(pm, b, t, inbox_href) for b in bots if b)
+        back = f'{self_href}?period={p["days"]}d#look-{p["days"]}-{i}'
+        flag = _flag_text(pm, x, t, t_main, fmt)
+        acts = (_task_action(pm, uid, t, t_main) if uid else "") + "".join(
+            _bot_link(pm, b, t, inbox_href, flag, back) for b in bots if b)
         ev = "".join(f"<li>{e(line)}</li>" for line in _evidence(x, pm, t, fmt, clock))
         lis.append(f'<li class="s-flag l-{label}" id="look-{p["days"]}-{i}"><div class="s-hd"><span class="s-k">{e(_label_name(label, t))}</span>'
                    f' · <b class="s-who">{who}</b>{amount}{span}</div>'
                    + (f'<div class="s-wk">{work}</div>' if work else "")
                    + f'<div class="s-acts">{acts}<span class="copied" role="status" aria-live="polite" hidden></span></div>'
                    f'<ul class="s-ev">{ev}</ul></li>')
+    if entries:
+        head = t("look_h", n=len(entries))
+        n30 = sum(1 for _x, is_30d in entries if is_30d)
+        sub = t["look_sub"] + (" " + t("look_30d_count", n=n30) if n30 and p["days"] != 30 else "")
+    elif not ne_rows:
+        head, sub = t["look_none"], ""
+    elif all((pm["spend"].get("labels_status") or {}).get(k, "not_evaluated") != "evaluated" for k in WORTH_ORDER):
+        # Not one check ran: there is no answer, not a clean one.
+        head, sub = t["look_none_all"], ""
+    else:
+        head, sub = t("look_none_unchecked", n=len(ne_rows)), ""
     body = f'<ol class="s-flags">{"".join(lis)}</ol>' if lis else ""
-    sub = f'<p class="s-sub2">{e(t["look_sub"])}</p>' if lis else ""
-    return f'<h2 class="s-look-h">{e(head)}</h2>{sub}{body}'
+    sub_html = f'<p class="s-sub2">{e(sub)}</p>' if sub else ""
+    return f'<h2 class="s-look-h">{e(head)}</h2>{sub_html}{body}'
 
 
-def _checked(pm, p, red, t, fmt):
+def _checked(pm, p, red, t, fmt, inbox_href, ne_rows):
     groups = {}
     for x in p["checked_not_flagged"] + red["checked_not_flagged"]:
         key = (x["label"], x["reason"])
-        g = groups.setdefault(key, {"bots": [], "n": 0, "entry": x, "value": 0})
+        g = groups.setdefault(key, {"bots": [], "ids": [], "n": 0, "entry": x, "value": 0, "cost": 0.0, "tokens": 0,
+                                    "unpriced": 0})
         g["n"] += 1
         g["value"] += fmt.value(x)
+        g["cost"] += x.get("cost") or 0.0
+        g["tokens"] += _count(x)
+        g["unpriced"] += int(x.get("unpriced_tokens") or 0)
         for b in x.get("bots") or [x.get("bot")]:
             name = pm["bots"].get(b)
             if name and name not in g["bots"]:
                 g["bots"].append(name)
+                g["ids"].append(b)
     rows = []
     for (label, reason), g in sorted(groups.items(), key=lambda kv: (-kv[1]["value"], WORTH_ORDER.index(kv[0][0]), kv[0][1])):
-        who = ", ".join(g["bots"])
-        count = f' · {e(t("checked_count", n=g["n"]))}' if g["n"] > 1 else ""
-        rows.append(f'<li><b>{e(who)}</b>{count} · {e(t("checked_row", label=_label_name(label, t), why=_why(reason, g["entry"], t, fmt)))}</li>')
-    body = f'<ul class="s-ex">{"".join(rows)}</ul>' if rows else f'<p class="s-ex s-none">{e(t["checked_none"])}</p>'
+        who = t["list_sep"].join(g["bots"])
+        row = {"cost": g["cost"], "tokens": g["tokens"], "unpriced_tokens": g["unpriced"]}
+        amount = f' · <span class="s-amt">{e(fmt.amount(row))}</span>' if fmt.has(row) else ""
+        links = "".join(_bot_link(pm, b, t, inbox_href) for b in g["ids"])
+        text = t("checked_row", n=g["n"], label=_label_name(label, t), why=_why(reason, g["entry"], t, fmt))
+        rows.append(f'<li><div><b>{e(who)}</b>{e(t["who_sep"])}{e(text)}{amount}</div>'
+                    + (f'<div class="s-acts">{links}</div>' if links else "") + '</li>')
+    if rows:
+        body = f'<ul class="s-ex">{"".join(rows)}</ul>'
+    elif ne_rows:
+        body = ""   # "nothing set aside" would read as clean while some checks did not run
+    else:
+        body = f'<p class="s-ex s-none">{e(t["checked_none"])}</p>'
+    if not body:
+        return ""
     return f'<h2>{e(t["checked_h"])}</h2><p class="s-sub2">{e(t["checked_sub"])}</p>{body}'
 
 
-def _not_evaluated(pm, t):
+def _ne_rows(pm, t):
     status = pm["spend"].get("labels_status") or {}
     rows = []
     for key in STATUS_LABELS:
@@ -486,10 +612,22 @@ def _not_evaluated(pm, t):
             text = t("kpi_partial", why=text)
         rows.append(f'<li><span class="s-ne-tag">{e(t["kpi_not_evaluated"] if kind != "partial" else name)}</span> '
                     f'{e(t("not_eval_row", label=name, why=text))}</li>')
+    return rows
+
+
+def _not_evaluated(rows, t, days):
     if not rows:
         return ""
-    return (f'<h2>{e(t["not_eval_h"])}</h2><p class="s-sub2">{e(t["not_eval_sub"])}</p>'
+    return (f'<h2 id="not-checked-{days}">{e(t["not_eval_h"])}</h2><p class="s-sub2">{e(t["not_eval_sub"])}</p>'
             f'<ul class="s-ne-list">{"".join(rows)}</ul>')
+
+
+def _out_line(d, t):
+    """What a bot delivered, in parts that do not overlap; parts that are 0 are left out."""
+    research = d.get("l1_counted_as_delivered") or 0
+    parts = [t(k, n=n) for k, n in (("out_merged", d["L3"]), ("out_linked", d["L2"] - d["L3"]),
+                                    ("out_research", research), ("out_said", d["L1"] - research)) if n]
+    return " · ".join(parts) or t["out_none"]
 
 
 def _ledger(pm, p, t, fmt):
@@ -504,14 +642,15 @@ def _ledger(pm, p, t, fmt):
         d, c = b["delivery"], b["completion"]
         split = ""
         if value:
-            segs = "".join(f'<span class="s-seg b-{n}" style="width:{100.0 * fmt.value(row) / value:.2f}%"></span>'
+            segs = "".join(f'<span class="s-seg b-{n}" style="width:{100.0 * fmt.value(row) / value:.2f}%"'
+                           f' title="{e(t["b_" + n])} · {e(fmt.amount(row))}"></span>'
                            for n in BAR if n != "unattributed" for row in [b["buckets"].get(n) or {}] if fmt.value(row))
             split = f'<div class="s-bar s-mini" aria-hidden="true">{segs}</div>'
         role = f' <span class="s-role">{e(t["role_research"])}</span>' if b.get("role") in spend.NO_PR_ROLES else ""
         rows.append(
             f'<tr><th scope="row">{e(b.get("name") or "")}{role}</th>'
-            f'<td class="s-num" data-l="{e(t["col_spend"])}">{e(fmt.amount(sp) if value else t["no_spend"])}</td>'
-            f'<td data-l="{e(t["col_out"])}">{e(t("out_line", merged=d["L3"], checkable=d["L2"], said=d["L1"]))}</td>'
+            f'<td class="s-num" data-l="{e(t["col_spend"])}">{e(fmt.amount(sp) if fmt.has(sp) else t["no_spend"])}</td>'
+            f'<td data-l="{e(t["col_out"])}">{e(_out_line(d, t))}</td>'
             f'<td data-l="{e(t["col_split"])}">{split}</td>'
             f'<td data-l="{e(t["col_open"])}">{e(t("open_line", open=c["open"], canceled=c["canceled"]))}</td></tr>')
     thead = "".join(f'<th scope="col">{e(t[k])}</th>' for k in ("col_bot", "col_spend", "col_out", "col_split", "col_open"))
@@ -519,25 +658,32 @@ def _ledger(pm, p, t, fmt):
             f'<table class="s-ledger"><thead><tr>{thead}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
 
 
-def _period_section(pm, key, t, t_main, clock, inbox_href):
+def _period_section(pm, key, t, t_main, clock, inbox_href, self_href):
     sp = pm["spend"]
     p = sp["periods"].get(key)
     if p is None:
         return ""
-    fmt = _Fmt(sp, t)
+    fmt = _Fmt(sp, p, t)
     red = sp.get("redundancy") or {"labels": [], "checked_not_flagged": []}
     entries = _entries(p, red, fmt)
-    # Still collecting: everything under the headline is shown faded, so no number reads as final.
+    ne_rows = _ne_rows(pm, t)
     cls = "s-period s-pending" if pm["pending"]["total"] else "s-period"
+    # "Not checked" sits right under "worth a look": an empty list above it is not a clean bill.
     return (f'<section class="{cls}" data-period="{e(key)}">'
-            + _headline(pm, p, t, fmt, clock, _first_look(pm, p, entries, t, fmt)) + _collecting(pm, t)
+            + _headline(pm, p, t, fmt, clock, _first_look(pm, p, entries, t, fmt, clock)) + _collecting(pm, t)
             + _kpis(pm, p, t, fmt) + _where(pm, p, t, fmt)
-            + _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries)
-            + _checked(pm, p, red, t, fmt) + _not_evaluated(pm, t) + _ledger(pm, p, t, fmt)
+            + _worth(pm, p, red, t, t_main, fmt, clock, inbox_href, entries, ne_rows, self_href)
+            + _not_evaluated(ne_rows, t, p["days"])
+            + _checked(pm, p, red, t, fmt, inbox_href, ne_rows) + _ledger(pm, p, t, fmt)
             + '</section>')
 
 
 # ---------------------------------------------------------------- page
+
+# Filled in by --serve: a warning when the last build failed (``serve.statement_alert``).
+HEAD_SLOT = "<!--spend-head-->"
+ALERT_SLOT = "<!--spend-alert-->"
+
 
 def _period_switch(t, current, periods):
     links = "".join(
@@ -570,8 +716,9 @@ def render_statement(pm, lang, period=DEFAULT_PERIOD, demo=False, links=None, in
         notes.append(t["redacted"])
     if demo:
         notes.append(t["demo"])
+    self_href = "spend" if live else static_name(lang)
     if status == "ok":
-        body = "".join(_period_section(pm, k, t, t_main, clock, inbox_href) for k in periods)
+        body = "".join(_period_section(pm, k, t, t_main, clock, inbox_href, self_href) for k in periods)
     elif status == "waiting":
         body = _message(t["waiting"], "st-head collecting")
     elif status in ("error",):
@@ -581,18 +728,19 @@ def render_statement(pm, lang, period=DEFAULT_PERIOD, demo=False, links=None, in
     switch, switch_css, switch_js = render_lang_switch(lang, t_main, links or {}, "live" if live else "static")
     title = pm.get("title") or t["page_title"]
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
-    top = (f'<header class="top st-top"><div class="row1">{switch}'
+    # DOM order is the visual order (back, period, language), so Tab follows what the eye sees.
+    top = (f'<header class="top st-top"><div class="row1">'
            f'<a class="back" href="{e(inbox_href)}">← {e(t["back"])}</a>'
            + (_period_switch(t, period, periods) if len(periods) > 1 else "")
-           + f'</div><p class="team">{e(title)} · {e(t["page_title"])}</p>'
+           + f'{switch}</div><p class="team">{e(title)} · {e(t["page_title"])}</p>'
            f'<p class="sub">{e(" · ".join(notes))}</p></header>')
     script = _asset("statement.js")
     return (
-        f'<!DOCTYPE html><html lang="{t["html_lang"]}" data-period="{e(period)}"><head><meta charset="utf-8">{meta}'
+        f'<!DOCTYPE html><html lang="{t["html_lang"]}" data-period="{e(period)}"><head><meta charset="utf-8">{meta}{HEAD_SLOT}'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="color-scheme" content="light dark"><title>{e(t["page_title"])} · {e(title)}</title>'
         f'<style>{_asset("style.css")}{_asset("statement.css")}</style>{switch_css}</head><body class="statement">'
-        f'{top}<main id="statement">{body}'
+        f'{top}<main id="statement">{ALERT_SLOT}{body}'
         f'<footer class="foot"><p>{e(t["foot"])}</p></footer></main>'
         f'{switch_js}<script>{script}</script></body></html>')
 

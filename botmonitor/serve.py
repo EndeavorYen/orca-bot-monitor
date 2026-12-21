@@ -32,8 +32,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from .i18n import LANG_COOKIE, known_language
+from .i18n import LANG_COOKIE, known_language, spend_strings
 from .render import LIVE_STATE_SLOT
+from .statement import ALERT_SLOT as STATEMENT_ALERT_SLOT, HEAD_SLOT as STATEMENT_HEAD_SLOT
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -176,13 +177,31 @@ class BackgroundCache:
             self.running = False
 
     def page_for(self, lang, period):
+        """The page, or None before the first result. Renders outside the lock; an exception in
+        ``render`` reaches the caller (the handler answers with the error page, never a 500)."""
         with self._lock:
             if self.value is None:
                 return None
             key = (self.version, lang, period)
-            if key not in self._pages:
-                self._pages[key] = self._render(self.value, lang, period)
-            return self._pages[key]
+            page, value = self._pages.get(key), self.value
+        if page is not None:
+            return page
+        page = self._render(value, lang, period)
+        with self._lock:
+            if key[0] == self.version:
+                self._pages[key] = page
+        return page
+
+
+STATEMENT_RETRY = 60   # seconds: a statement page that shows an error asks again this often
+
+
+def statement_alert(page, lang):
+    """A served statement page whose newest build failed: the last good numbers, with a warning that
+    they may be old (like the inbox's live bar) and a reload that retries."""
+    t = spend_strings(lang)
+    return (page.replace(STATEMENT_HEAD_SLOT, f'<meta http-equiv="refresh" content="{STATEMENT_RETRY}">', 1)
+            .replace(STATEMENT_ALERT_SLOT, f'<p class="st-warn" role="alert">{html.escape(t["error_stale"])}</p>', 1))
 
 
 def page_with_state(page, state):
@@ -262,8 +281,8 @@ def make_handler(cache, waiting_page, port_ref, statement=None):
                     lang, path = code, rest
                 elif path in ("/", "/index.html"):
                     return self._to_default(asked, accept, chosen)
-                elif path == "/spend":
-                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/spend")
+                elif path == "/spend":  # keeps ?period=
+                    return self._redirect(f"/{cache.language(asked, accept, chosen)}/spend" + (f"?{url.query}" if url.query else ""))
                 else:
                     lang = cache.language(asked, accept, chosen)
             if path in ("/", "/index.html"):
@@ -277,9 +296,15 @@ def make_handler(cache, waiting_page, port_ref, statement=None):
                 cache_s, waiting_s = statement
                 state = cache_s.get()
                 period = query.get("period", [""])[0]
-                page = cache_s.page_for(lang or "en", period if period in ("7d", "30d") else "7d")
+                error = state["error"]
+                try:
+                    page = cache_s.page_for(lang or "en", period if period in ("7d", "30d") else "7d")
+                except Exception as exc:  # a page that cannot be drawn: say so, never a 500
+                    page, error = None, str(exc).strip() or exc.__class__.__name__
                 if page is None:
-                    page = waiting_s(lang or "en", error=state["error"])
+                    page = waiting_s(lang or "en", error=error)
+                elif error:
+                    page = statement_alert(page, lang or "en")
                 return self._send(200, page, "text/html; charset=utf-8")
             if path == "/data":
                 state = cache.get()

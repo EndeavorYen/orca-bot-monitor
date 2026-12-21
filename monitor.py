@@ -109,7 +109,13 @@ def render_statement_for(built, lang, demo=False, live=None, names=None, period=
     """The statement page in ``lang``. ``names`` (static mode): the inbox file of each language."""
     pm = built["page"]
     if live:
-        inbox, refresh = "./", (STATEMENT_REFRESH if pm["pending"]["total"] or pm["status"] == "waiting" else 0)
+        if pm["pending"]["total"] or pm["status"] == "waiting":
+            refresh = STATEMENT_REFRESH
+        elif pm["status"] in ("error", "off"):
+            refresh = live_server.STATEMENT_RETRY   # an error or an "off" page tries again by itself
+        else:
+            refresh = 0
+        inbox = "./"
     else:
         inbox, refresh = (names or {}).get(lang) or "index.html", 0
     return statement.render_statement(pm, lang, period=period, demo=demo, links=statement.statement_links(lang, bool(live)),

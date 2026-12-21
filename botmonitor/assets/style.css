@@ -132,6 +132,7 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .bp-state{margin:2px 0 0;overflow-wrap:anywhere}
 .bp-stale{display:none;margin:10px 0 0;padding:6px 10px;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);border:1px solid var(--warn-line);font-size:13px;font-weight:600}
 .stale .bp-stale{display:block}
+.bp-from{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:var(--info-bg);color:var(--info-fg);border:1px solid var(--line);font-size:13px;font-weight:600;overflow-wrap:anywhere}
 .stale .botpanel .bp-state,.stale .botpanel>section{opacity:.5;filter:grayscale(.7);transition:opacity .2s}
 .botpanel h3{font-size:14px;margin:20px 0 8px;color:var(--muted);font-weight:600}
 .botpanel h3 .sum{font-weight:400}

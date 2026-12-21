@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from html import escape as html_escape
 from unittest import mock
 
 import monitor
@@ -44,14 +45,44 @@ def period_html(page, key):
 
 class DemoStatementTest(unittest.TestCase):
     def test_headline_kpis_and_sections_in_order(self):
-        for lang, head in (("en", "Spent $154, delivered 34"), ("zh-TW", "花了 $154，交付 34 件")):
+        for lang, head in (("en", "≈ $154 spent, 34 delivered"), ("zh-TW", "估計花了 $154，交付 34 件")):
             week = period_html(demo_page(lang), "7d")
-            self.assertIn(f'>{head}</h1>', week)
+            self.assertRegex(week, r'<h1 id="st-h-7">' + re.escape(head) + " <small")   # the money itself says "estimate"
             order = [week.index(x) for x in ('class="st-head', 'class="s-kpis"', 'class="s-card s-where"',
                                               'class="s-look-h"', SPEND_STRINGS[lang]["checked_h"], 'class="s-ledger"')]
             self.assertEqual(order, sorted(order), lang)
             # Money is always an estimate with the price table's date.
             self.assertIn("2026-02-15", week)
+        # The headline count is the sum of parts that do not overlap ("to check" no longer holds merged).
+        week = period_html(demo_page(), "7d")
+        self.assertIn("34 delivered = 28 merged + 3 with a PR or link, not merged + 3 said done by a research bot", week)
+        self.assertIn("交付 34 件 = 28 件已 merge + 3 件有 PR 或連結、還沒 merge + 3 件研究型 bot 回報完成",
+                      period_html(demo_page("zh-TW"), "7d"))
+        self.assertNotIn("to check (", week)
+
+    def test_kpis_share_the_headline_numbers(self):
+        week = period_html(demo_page(), "7d")
+        kpis = visible_text(week.split('class="s-kpis"', 1)[1].split("</div></div></div>", 1)[0])
+        # Cost per delivered task is the headline's spend over the headline's count (154.12 / 34), said on the card.
+        self.assertIn("$4.53", kpis)
+        self.assertIn("The headline's spend ÷ tasks delivered", kpis)
+        # Spend worth a look is a key number; "not tied to a bot" moved under the bar.
+        self.assertIn("Spend worth a look", kpis)
+        self.assertIn("$39.00", kpis)
+        self.assertIn("25% of the headline.", kpis)
+        self.assertNotIn("Not tied to a bot", kpis)
+        where = week.split('class="s-card s-where"', 1)[1].split('class="s-look-h"', 1)[0]
+        self.assertIn("Not tied to a bot: $6.24 (4.0%)", visible_text(where))
+        self.assertIn('class="s-brace"', where)                    # the three waste parts, bracketed on the bar
+        self.assertIn("Worth a look: 25%", visible_text(where))
+        self.assertEqual(where.count('class="s-cand"'), 2)         # not moving + spinning (no bot-canceled spend)
+
+    def test_legend_total_matches_the_headline(self):
+        week = period_html(demo_page(), "7d")
+        legend = week.split('<ul class="s-legend">', 1)[1].split("</ul>", 1)[0]
+        parts = [float(x) for x in re.findall(r"<b>\$([\d.]+)", legend)]
+        self.assertAlmostEqual(sum(parts), 154.12, places=2)
+        self.assertIn("Total $154.12 + 28k tokens unpriced, the same as the headline", visible_text(week))
 
     def test_both_periods_are_in_the_page_and_the_query_picks_one(self):
         page = demo_page(period="30d")
@@ -59,22 +90,28 @@ class DemoStatementTest(unittest.TestCase):
         self.assertIn('<a href="?period=30d" data-period-to="30d" aria-current="page">', page)
         self.assertIn('<section class="s-period" data-period="7d">', page)
         self.assertNotIn('class="s-period s-pending"', page)
-        self.assertIn("Spent $162, delivered 45", period_html(page, "30d"))
+        self.assertIn("≈ $162 spent, 45 delivered", period_html(page, "30d"))
         self.assertEqual(statement.period_of("bogus"), "7d")
 
     def test_worth_a_look_is_sorted_by_amount_and_one_click_from_evidence(self):
         week = period_html(demo_page(), "7d")
-        amounts = [float(x.replace(",", "")) for x in re.findall(r'<span class="s-amt">\$([\d.,]+)</span>', week)]
+        flags = week.split('<ol class="s-flags">', 1)[1].split("</ol>", 1)[0]
+        amounts = [float(x.replace(",", "")) for x in re.findall(r'<span class="s-amt">\$([\d.,]+)</span>', flags)]
         self.assertEqual(amounts, sorted(amounts, reverse=True))
         self.assertEqual(len(amounts), 4)                       # the overlap has no amount of its own
         self.assertEqual(week.count('class="s-flag '), 5)
+        self.assertIn("2 of them come from the 30-day checks.", week)
         first = week.split('id="look-7-1"', 1)[1].split("</ul></li>", 1)[0]
         self.assertIn("Busy, no progress", first)
-        # The bot's panel in the inbox, and the task: one click each.
-        self.assertIn('href="index.html#bot=Atlas"', first)
+        # The bot's panel in the inbox, which names this flag and leads back here; and the task: one click each.
+        self.assertIn('href="index.html#bot=Atlas&amp;flag=', first)
+        self.assertIn("&amp;back=spend.html%3Fperiod%3D7d%23look-7-1", first)
+        self.assertIn("flag=The%20spend%20statement%20flagged%20%E2%80%9CBusy%2C%20no%20progress%E2%80%9D%3A%20task%20102%20%C2%B7%20%2424.00", first)
         self.assertIn('data-copy="orca bot item show 102"', first)
-        # The headline names the first entry and links down to it.
-        self.assertIn('<p class="st-first"><a href="#look-7-1">Worth a look first: Busy, no progress · Atlas · $24.00 ↓</a>', week)
+        self.assertIn(">Copy the command to open task 102</button>", first)
+        # The headline names the first entry (label, bot, amount, first evidence) and links down to it.
+        self.assertIn('<div class="st-first"><a href="#look-7-1">Worth a look first: Busy, no progress · Atlas · $24.00 ↓</a>'
+                      '<p class="s-first-ev">Spent $24.00 on this task in the period, 8.3× the bot&#x27;s median per task</p></div>', week)
         # The evidence values themselves are listed.
         for text in ("4 helpers sent since", "No status change since the first helper", "No new PR, URL or file link",
                      "No new commit in its folder", "8.3× the bot"):
@@ -88,6 +125,22 @@ class DemoStatementTest(unittest.TestCase):
         week = period_html(demo_page(), "7d")
         self.assertIn("you set this bot up for research or review, where no PR is normal", week)
         self.assertIn("the task is waiting on your answer", week)
+        zh = visible_text(period_html(demo_page("zh-TW"), "7d"))
+        self.assertIn("看過了，沒有列出來的原因", zh)
+        # Full-width separator, one sentence with no second colon, then the amount and the bots' panels.
+        row = period_html(demo_page("zh-TW"), "7d").split("<b>Orion、Atlas</b>", 1)[1].split("</li>", 1)[0]
+        self.assertIn("：2 件「很忙、沒進度」沒列出，因為只有一個分身還在跑，是長任務，不是重複", row)
+        self.assertIn('<span class="s-amt">$18.00</span>', row)
+        self.assertIn('href="index.zh-TW.html#bot=Orion"', demo_page("zh-TW", inbox_href="index.zh-TW.html"))
+        self.assertEqual(row.count('class="linkbtn"'), 2)
+
+    def test_header_tab_order_follows_the_eye_and_the_footer_has_no_path(self):
+        page = demo_page("zh-TW", links={"en": "spend.html"})
+        top = page.split('<header class="top st-top">', 1)[1].split("</header>", 1)[0]
+        self.assertLess(top.index('class="back"'), top.index('class="s-periods"'))
+        self.assertLess(top.index('class="s-periods"'), top.index('hreflang='))
+        self.assertNotIn("docs/design", page)
+        self.assertNotIn(".st-top .langsw{order", page)
 
     def test_ledger_has_no_rank_or_score(self):
         page = demo_page()
@@ -127,7 +180,7 @@ class NegativeTest(unittest.TestCase):
         page = page_of(snap, spend_of(snap, conf(), []))
         self.assertIn(">No spend this period</h1>", page)
         self.assertIn("Nothing delivered", page)
-        self.assertIn("No tokens in this period", page)
+        self.assertNotIn("Total $0", visible_text(page))
         zh = page_of(snap, spend_of(snap, conf(), []), "zh-TW")
         self.assertIn(">這段期間沒有花費</h1>", zh)
 
@@ -148,6 +201,34 @@ class NegativeTest(unittest.TestCase):
         self.assertIn("No price table, so this shows tokens, not money", week)
         self.assertNotIn("$", visible_text(week))
         self.assertIn("Where the tokens went", week)
+
+    def test_a_price_table_that_prices_nothing_used_shows_tokens_never_zero(self):
+        snap = mksnap([sitem("i1", "in_progress")], events={"i1": []})
+        model = spend_of(snap, conf(), [rec(2, "b1", "i1", tokens=[1_500_000, 0, 0, 0, 0], model="unknown-model"),
+                                        rec(3, None, None, tokens=[2000, 0, 0, 0, 0], model="unknown-model")])
+        for lang in ("en", "zh-TW"):
+            week = period_html(page_of(snap, model, lang), "7d")
+            text = visible_text(week)
+            self.assertNotIn("$", text, lang)
+            self.assertIn(SPEND_STRINGS[lang]["prices_cover_none"], text)
+        self.assertIn(">Used 1.5M tokens, delivered 0</h1>", period_html(page_of(snap, model), "7d"))
+
+    def test_partly_unpriced_says_unpriced_on_every_row_that_holds_it(self):
+        s, recs, wins = busy_scenario()
+        recs = recs + [rec(3, "b2", None, tokens=[40_000, 0, 0, 0, 0], model="unknown-model")]
+        model = spend_of(s, conf(), recs, windows=wins, commits=Commits())
+        for lang, word in (("en", "Unpriced (40k tokens)"), ("zh-TW", "未定價（40k token）")):
+            week = period_html(page_of(s, model, lang), "7d")
+            ledger = week.split('class="s-ledger"', 1)[1]
+            self.assertIn(word, ledger, lang)                           # a row with no price says so, not "—"
+            self.assertIn(SPEND_STRINGS[lang]["head_unpriced"].format(tokens="40k"), week)
+            juno = ledger.split(">Juno<", 1)[1].split("</tr>", 1)[0]
+            self.assertIn(word, juno, lang)
+            self.assertNotIn("—", juno)
+        # Legend rows and the total name the unpriced tokens too.
+        week = period_html(page_of(s, model), "7d")
+        self.assertIn("<b>Unpriced (40k tokens)</b>", week)
+        self.assertIn("+ 40k tokens unpriced, the same as the headline", visible_text(week))
 
     def test_stale_price_table_warns(self):
         snap = mksnap([sitem("i1", "in_progress")], events={"i1": []})
@@ -170,16 +251,45 @@ class NegativeTest(unittest.TestCase):
             self.assertIn(f"{label}: {why}", week)
         self.assertIn("not checked: who closed a task cannot be read", week)     # its bucket in the legend
 
+    def test_an_empty_list_with_checks_missing_is_not_all_clear(self):
+        snap = mksnap([sitem("c1", "canceled", 60, 4)])
+        model = spend_of(snap, conf(), [rec(10, "b1", "c1", 500)])
+        self.assertEqual(model["periods"]["7d"]["labels"], [])
+        model = {**model, "labels_status": {**model["labels_status"], "busy_no_progress": "evaluated"}}   # one check ran
+        for lang in ("en", "zh-TW"):
+            week = period_html(page_of(snap, model, lang), "7d")
+            n = week.count('class="s-ne-tag"')
+            self.assertGreater(n, 0)
+            head = SPEND_STRINGS[lang]["look_none_unchecked.other"].format(n=n)
+            self.assertIn(f'<h2 class="s-look-h">{html_escape(head)}</h2>', week)
+            self.assertNotIn(SPEND_STRINGS[lang]["look_none"] + "<", week)
+            self.assertNotIn(SPEND_STRINGS[lang]["checked_none"], week)      # "nothing set aside" would read as clean
+            # The not-checked list comes right after it.
+            self.assertLess(week.index('class="s-look-h"'), week.index('id="not-checked-7"'))
+            self.assertNotIn('class="s-flags"', week.split('id="not-checked-7"', 1)[0].split('class="s-look-h"', 1)[1])
+        none_ran = {**model, "labels_status": {k: "not_evaluated:git_source_unavailable" for k in statement.STATUS_LABELS}}
+        self.assertIn(SPEND_STRINGS["en"]["look_none_all"], page_of(snap, none_ran))
+        all_ran = {**model, "labels_status": {k: "evaluated" for k in statement.STATUS_LABELS}}
+        self.assertIn(">Nothing worth a look</h2>", page_of(snap, all_ran))
+
     def test_pending_shows_collecting_not_final_numbers(self):
         snap, recs, wins = busy_scenario()
         model = spend_of(snap, conf(), recs, windows=wins, commits=Commits())
         page = page_of(snap, model, pending={"closers": 3, "lookups": 2, "logs": 0, "total": 5})
         week = period_html(page, "7d")
-        self.assertIn(">Still collecting: 5 left</h1>", week)
-        self.assertIn("Not final", week)
+        # The answer stays in the headline; a tag says the numbers are still filling in (no summed count).
+        self.assertRegex(week, r'<h1[^>]*>≈ \$[\d.]+ spent, \d+ delivered')
+        self.assertIn('<p class="s-tag" role="status">Numbers still filling in</p>', week)
+        self.assertNotIn("5 left", week)
         self.assertIn("Still reading: who closed 3 tasks · 2 helpers&#x27; folders.", week)
-        self.assertNotRegex(week, r"<h1[^>]*>Spent")
-        self.assertIn('<section class="s-period s-pending" data-period="7d">', page)    # faded below the headline
+        self.assertIn('<section class="s-period s-pending" data-period="7d">', page)
+        # Nothing is faded or turned grey: the bar keeps its colours and the text its contrast.
+        css = open(os.path.join(os.path.dirname(statement.__file__), "assets", "statement.css"), encoding="utf-8").read()
+        pending_rules = [r for r in css.split("}") if ".s-pending" in r]
+        self.assertTrue(pending_rules)
+        for rule in pending_rules:
+            self.assertNotIn("opacity", rule)
+            self.assertNotIn("grayscale", rule)
         # The model's own count reaches the page model.
         pm = statement.page_model(snap, {**model, "closer_events_pending": 4},
                                   {"sources": {"orca_cli": {"pending_lookups": 1}, "claude_logs": {"pending": 2}}})
@@ -233,7 +343,8 @@ class StringsTest(unittest.TestCase):
                 for snap, model, pending in coverage_models():
                     page_of(snap, model, lang, pending=pending)
                 for status in ("off", "error", "waiting"):
-                    statement.render_statement({**statement.waiting_model(), "status": status}, lang)
+                    page = statement.render_statement({**statement.waiting_model(), "status": status}, lang)
+                serve.statement_alert(page, lang)
         base = {k.rsplit(".", 1)[0] if k.endswith((".one", ".other")) else k for k in SPEND_STRINGS["en"]}
         used_base = {k.rsplit(".", 1)[0] if k.endswith((".one", ".other")) else k for k in used}
         # Reason texts are looked up by the model's codes; ReasonCodeTest checks those both ways.
@@ -320,6 +431,19 @@ def coverage_models():
                       commits=Commits()), None
     yield snap, spend_of(snap, conf(), recs, windows={"ctx_q1": window("b1", "i1", 10, 5, "/srv/fx/wt-q")},
                          commits=Commits(), handoffs=[], read_days=30), None
+    # A price table that prices none of the models used, and one that prices only some.
+    snap = mksnap([sitem("i1", "in_progress")], events={"i1": []})
+    yield snap, spend_of(snap, conf(), [rec(2, "b1", "i1", tokens=[9000, 0, 0, 0, 0], model="unknown-model")]), None
+    s, recs, wins = busy_scenario()
+    yield s, spend_of(s, conf(), recs + [rec(3, "b2", None, tokens=[40_000, 0, 0, 0, 0], model="unknown-model")],
+                      windows=wins, commits=Commits()), None
+    # Every check ran and nothing was found or set aside.
+    empty = mksnap([], [])
+    m = spend_of(empty, conf(), [])
+    m["labels_status"] = {k: "evaluated" for k in statement.STATUS_LABELS}
+    for part in [*m["periods"].values(), m["redundancy"]]:
+        part["checked_not_flagged"] = []
+    yield empty, m, None
 
 
 class StaticTest(unittest.TestCase):
@@ -396,14 +520,107 @@ class ServeTest(unittest.TestCase):
                 threading.Event().wait(0.05)
             page = get("/en/spend?period=30d")
             self.assertIn('data-period="30d"><head>', page)
-            self.assertIn("Spent $162, delivered 45", page)
-            self.assertIn('href="./#bot=Atlas"', page)
+            self.assertIn("≈ $162 spent, 45 delivered", page)
+            self.assertIn('href="./#bot=Atlas&amp;flag=', page)
+            self.assertIn("&amp;back=spend%3Fperiod%3D30d%23look-30-1", page)
             self.assertIn('<a href="/zh-TW/spend" hreflang="zh-Hant"', page)
-            self.assertIn("花了 $154，交付 34 件", get("/zh-TW/spend"))
+            self.assertIn("估計花了 $154，交付 34 件", get("/zh-TW/spend"))
+            self.assertIn('data-period="30d"><head>', get("/spend?period=30d"))   # the redirect keeps the query
+            self.assertNotIn("st-warn\" role=\"alert", page)
         finally:
             release.set()
             server.shutdown()
             server.server_close()
+
+
+def wait_for(ok, seconds=10):
+    for _ in range(int(seconds / 0.02)):
+        if ok():
+            return
+        threading.Event().wait(0.02)
+    raise AssertionError("timed out")
+
+
+class BackgroundCacheErrorTest(unittest.TestCase):
+    """A failed build or a page that cannot be drawn: the reader is told, the page retries, never a 500."""
+
+    def serve(self, cache):
+        waiting = lambda lang, error=None: monitor.render_statement_for(
+            {"page": {**statement.waiting_model(), "status": "error" if error else "waiting"}}, lang, live={"poll": 10})
+        inbox = serve.PageCache(lambda: monitor.build_model(demo_args()), ttl=60,
+                                render=lambda built, lang: monitor.render_for(built, lang, demo=True, live={"poll": 10, "ttl": 30}),
+                                pick=lambda requested, accept, chosen=None: "en")
+        server = serve.make_server(inbox, lambda lang: "waiting", port=0, statement=(cache, waiting))
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+
+        def get(path):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
+                return resp.status, resp.read().decode("utf-8")
+        return get
+
+    def test_a_failed_build_after_a_good_one_warns_and_retries(self):
+        built = monitor.build_statement(demo_args())
+        runs = iter([built])
+
+        def build():
+            try:
+                return next(runs)
+            except StopIteration:
+                raise RuntimeError("orca went away") from None
+        clock = [0.0]
+        cache = serve.BackgroundCache(build, lambda b, lang, period: monitor.render_statement_for(b, lang, demo=True, live={"poll": 10},
+                                                                                              period=period),
+                                      ttl=60, clock=lambda: clock[0])
+        get = self.serve(cache)
+        get("/en/spend")
+        wait_for(lambda: cache.version == 1)
+        status, page = get("/en/spend")
+        self.assertEqual(status, 200)
+        self.assertNotIn('role="alert"', page)
+        clock[0] = 120.0                                    # due again; this build fails
+        get("/en/spend")
+        wait_for(lambda: cache.error is not None and not cache.running)
+        status, page = get("/en/spend")
+        self.assertEqual(status, 200)
+        self.assertIn("≈ $154 spent", page)                 # the last good numbers stay
+        self.assertIn('<p class="st-warn" role="alert">The last update failed, so these numbers may be out of date.', page)
+        self.assertIn(f'<meta http-equiv="refresh" content="{serve.STATEMENT_RETRY}">', page)
+
+    def test_a_page_that_cannot_be_drawn_is_the_error_page_not_a_500(self):
+        def boom(*_a):
+            raise ValueError("bad page")
+        cache = serve.BackgroundCache(lambda: {"page": statement.waiting_model()}, boom, ttl=60)
+        get = self.serve(cache)
+        get("/zh-TW/spend")
+        wait_for(lambda: cache.value is not None)
+        status, page = get("/zh-TW/spend")
+        self.assertEqual(status, 200)
+        self.assertIn("這次無法產生週報", page)
+        self.assertIn(f'content="{serve.STATEMENT_RETRY}"', page)
+
+    def test_error_and_off_pages_retry(self):
+        for st in ("error", "off"):
+            pm = {**statement.waiting_model(), "status": st}
+            page = monitor.render_statement_for({"page": pm}, "en", live={"poll": 10})
+            self.assertIn(f'<meta http-equiv="refresh" content="{serve.STATEMENT_RETRY}">', page, st)
+
+
+class NoteScrubTest(unittest.TestCase):
+    def test_notes_lose_emails_paths_keys_file_uris_and_whole_uuids(self):
+        note = ("Done: see 0f1e2d3c-1111-2222-3333-444455556666 and mail dev.team+ci@example.test; logs in "
+                "C:\\Users\\someone\\work\\log.txt and /home/someone/w/x.log, also ~/w/y, key sk-AbC123xyz_456789, "
+                "file:///D:/w/report.html, \\\\host\\share\\f, then shipped.")
+        out = statement._safe_note(note)
+        for leak in ("0f1e2d3c", "1111", "4444", "@", "example.test", "Users", "someone", "/home", "~/", "sk-", "AbC123",
+                     "file:", "report.html", "host", "share"):
+            self.assertNotIn(leak, out, leak)
+        self.assertTrue(out.startswith("Done: see"))
+        self.assertTrue(out.endswith("then shipped."))
+        # What is plain text stays.
+        self.assertEqual(statement._safe_note("Settings load from one file"), "Settings load from one file")
 
 
 @unittest.skipUnless(os.environ.get("MONITOR_BROWSER_CHECK") == "1",
@@ -431,14 +648,36 @@ class BrowserTest(unittest.TestCase):
                     for period in ("7d", "30d"):
                         page.goto(base + files[lang] + f"?period={period}")
                         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), w, (lang, w))
-                        for sel in (f'.s-period[data-period="{period}"] .st-head h1', f'.s-period[data-period="{period}"] .st-first a'):
+                        # The first screen: the headline and the first entry's summary with its first evidence.
+                        for sel in (f'.s-period[data-period="{period}"] .st-head h1', f'.s-period[data-period="{period}"] .st-first a',
+                                    f'.s-period[data-period="{period}"] .st-first .s-first-ev'):
                             box = page.locator(sel).bounding_box()
                             self.assertIsNotNone(box, (sel, lang, w))
                             self.assertLessEqual(box["y"] + box["height"], h, (sel, lang, w))
                 page.goto(base + "spend.html")
                 page.click('#look-7-1 a.linkbtn[href*="#bot="]')
                 page.wait_for_url("**/index.html#bot=Atlas")
-                page.locator('.botpanel[data-panel-for="Atlas"]').wait_for(state="visible", timeout=3000)
+                panel = page.locator('.botpanel[data-panel-for="Atlas"]')
+                panel.wait_for(state="visible", timeout=3000)
+                # The panel names the flag and says its spin check is a different one.
+                note = panel.locator(".bp-from").inner_text()
+                self.assertIn("Busy, no progress", note)
+                self.assertIn("task 102", note)
+                self.assertIn("$24.00", note)
+                self.assertIn("failed schedules, not at spend", note)
+                # Closing it goes back to the statement, at the entry it came from.
+                panel.locator("[data-bp-close]").click()
+                page.wait_for_url("**/spend.html?period=7d#look-7-1")
+                # A plain #bot= link (from the inbox itself) has no note and stays in the inbox when closed.
+                page.goto(base + "index.html#bot=Atlas")
+                panel.wait_for(state="visible", timeout=3000)
+                self.assertEqual(panel.locator(".bp-from").count(), 0)
+                page.keyboard.press("Escape")
+                self.assertIn("index.html", page.url)
+                # Tab follows the eye: the first stop in the header is "back to the inbox".
+                page.goto(base + "spend.html")
+                page.keyboard.press("Tab")
+                self.assertEqual(page.evaluate("document.activeElement.className"), "back")
                 # The period switch flips without a reload.
                 page.goto(base + "spend.html")
                 page.click('[data-period-to="30d"]')
