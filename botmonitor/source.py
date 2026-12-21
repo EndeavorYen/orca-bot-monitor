@@ -11,13 +11,17 @@ whether the data is real:
                 # open items, plus done and canceled ones closed in the last
                 # 15 days; each keeps its links (dispatch, pr, automation, url),
                 # doneMeans and closeNote (the cancel reason)
+      "link_times_from_events": True,   # linked events keep what they added
+      # The next three only from collect(spend=True):
       "older_items": {<bot id>: [<item>]},   # closed ones further back, up to 30
                 # days; only the usage and spend models read them, not the page
       "closed_item_days": <how far back items + older_items list closed ones>,
+      "closer_events_unread": {"deferred": [<item uid>],   # waiting for a later build
+                               "failed": [<item uid>]},    # could not be read
       "automations": [<automation as printed by `automations list --json`>],
       "runs": [<run as printed by `automations runs --json`>],
-      "events": {<item uid>: [<compact event>]},   # open Planned / In progress, plus items
-                # closed in the last 30 days that are canceled or done with no PR / URL / file
+      "events": {<item uid>: [<compact event>]},   # open Planned / In progress; with
+                # spend=True also canceled / done-with-no-link items closed in the last 30 days
       "ref_events": {<event id>: <compact event>}  # owner events other items point at
     }
 """
@@ -28,7 +32,7 @@ import sys
 import time
 
 from . import history, rules
-from .config import bot_entries, orca_command
+from .config import bot_entries, closed_events_per_build, orca_command
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -63,7 +67,9 @@ def _runner(cmd):
     return run
 
 
-def _paged(run, args, key, stop=None, max_pages=60):
+def _paged(run, args, key, stop=None, max_pages=60, cut_off=None):
+    """Rows of every page until ``stop``. ``cut_off`` (a list) gets True when
+    ``max_pages`` ended the paging while there was more to read."""
     out, cursor = [], None
     for _ in range(max_pages):
         page = run(*args, "--limit", str(PAGE), *(["--cursor", cursor] if cursor else []))
@@ -72,12 +78,17 @@ def _paged(run, args, key, stop=None, max_pages=60):
         cursor = page.get("nextCursor")
         if not cursor or not rows or (stop and stop(rows)):
             break
+    else:
+        if cut_off is not None:
+            cut_off.append(True)
     return out
 
 
-def _items_for(run, bot_name, now, older=None):
+def _items_for(run, bot_name, now, older=None, covered=None):
     """The items the page shows. With ``older`` (a list), paging goes on to
-    SPEND_CLOSED_ITEM_DAYS and the rows the page would not have read go there."""
+    SPEND_CLOSED_ITEM_DAYS and the rows the page would not have read go there.
+    If the page limit ends the paging early, ``covered`` (a list) gets the
+    number of whole days the rows do reach back."""
     # Open items: always every page, because an old open item may sit far
     # down a "newest change first" list.
     items = {i["uid"]: i for i in _paged(run, ["bot", "item", "list", "--bot", bot_name], "items")}
@@ -94,7 +105,11 @@ def _items_for(run, bot_name, now, older=None):
             page_end.append(seen[0])        # where the page's own list ends
         return oldest < far
 
-    recent = _paged(run, ["bot", "item", "list", "--bot", bot_name, "--all"], "items", stop=stop)
+    cut_off = []
+    recent = _paged(run, ["bot", "item", "list", "--bot", bot_name, "--all"], "items", stop=stop, cut_off=cut_off)
+    if cut_off and covered is not None:
+        oldest = min((r.get("lastActivityAt") or 0) for r in recent)
+        covered.append(max(0, int((now - oldest) // DAY_MS)))
     cut = page_end[0] if page_end else len(recent)
     for item in recent[:cut]:
         items.setdefault(item["uid"], item)
@@ -103,8 +118,12 @@ def _items_for(run, bot_name, now, older=None):
     return list(items.values())
 
 
-def collect(cfg, now=None, log=None):
-    """Collect a snapshot from the local Orca instance. Never writes to Orca."""
+def collect(cfg, now=None, log=None, spend=False):
+    """Collect a snapshot from the local Orca instance. Never writes to Orca.
+
+    ``spend``: also read what only the spend model uses (closed items back to
+    SPEND_CLOSED_ITEM_DAYS and the events of some of them). No page shows spend
+    yet, so a page build leaves it off and pays nothing for it."""
     now = now or int(time.time() * 1000)
     log = log or (lambda msg: print(msg, file=sys.stderr))
     run = _runner(orca_command(cfg))
@@ -126,13 +145,16 @@ def collect(cfg, now=None, log=None):
                      # `bot list` calls what a bot is for "specialty".
                      "purpose": info.get("specialty")})
 
-    items, older = {}, {}
+    items, older, covered, stats = {}, {}, [], {}
     for bot in bots:
-        older[bot["id"]] = []
-        items[bot["id"]] = _items_for(run, bot["name"], now, older=older[bot["id"]])
+        if spend:
+            older[bot["id"]] = []
+            items[bot["id"]] = _items_for(run, bot["name"], now, older=older[bot["id"]], covered=covered)
+        else:
+            items[bot["id"]] = _items_for(run, bot["name"], now)
 
-    events, ref_events = _events(run, cfg, items, log, older=older,
-                                 closed_since=now - SPEND_CLOSED_ITEM_DAYS * DAY_MS)
+    events, ref_events = _events(run, cfg, items, log, older=older, now=now, stats=stats,
+                                 closed_since=now - SPEND_CLOSED_ITEM_DAYS * DAY_MS if spend else None)
 
     automations = run("automations", "list").get("automations") or []
     horizon = now - 7 * DAY_MS
@@ -142,18 +164,21 @@ def collect(cfg, now=None, log=None):
     )
     runs = [r for r in runs if (r.get("scheduledFor") or r.get("startedAt") or 0) >= horizon]
 
-    return {
+    snap = {
         "now": now,
         "timezone": cfg.get("timezone"),
         "bots": bots,
         "items": items,
-        "older_items": older,
-        "closed_item_days": SPEND_CLOSED_ITEM_DAYS,
         "automations": automations,
         "runs": runs,
         "events": events,
         "ref_events": ref_events,
+        "link_times_from_events": True,
     }
+    if spend:
+        snap.update(older_items=older, closed_item_days=min([SPEND_CLOSED_ITEM_DAYS, *covered]),
+                    closer_events_unread={k: stats.get(k, []) for k in ("deferred", "failed")})
+    return snap
 
 
 def _cache_path(cfg):
@@ -177,7 +202,7 @@ def _save_cache(path, cache):
     if not path:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"       # two builds may save at once
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cache, fh, ensure_ascii=False)
     os.replace(tmp, path)
@@ -192,16 +217,28 @@ def all_items(snap, bot_id):
     return [*((snap.get("items") or {}).get(bot_id) or []), *((snap.get("older_items") or {}).get(bot_id) or [])]
 
 
+def _checkpoint(path, cache, log):
+    """Save between fetches, so a build that is killed keeps what it has read."""
+    try:
+        _save_cache(path, cache)
+    except OSError:
+        log("warning: the event cache could not be saved")
+
+
+def _closed_at(item):
+    return item.get("closedAt") or item.get("lastActivityAt") or item.get("updatedAt") or 0
+
+
 def _needs_closer(item, since):
     """A closed item whose events matter: who closed it decides "canceled by the bot or a changed
     direction" and "done, nothing to check". Done items with a PR / URL / file link need neither."""
     status = item.get("status")
     if status != "canceled" and not (status == "done" and not history.evidence_links(item)):
         return False
-    return (item.get("closedAt") or item.get("lastActivityAt") or item.get("updatedAt") or 0) >= since
+    return _closed_at(item) >= since
 
 
-def _events(run, cfg, items, log, older=None, closed_since=None):
+def _events(run, cfg, items, log, older=None, closed_since=None, now=None, stats=None):
     """Events for open Planned / In progress items (rule "you decided, the bot
     has not moved", and "the owner paused it"). Each `bot item show` result
     is cached under (item, last event id), so only changed items are asked
@@ -210,7 +247,10 @@ def _events(run, cfg, items, log, older=None, closed_since=None):
 
     With ``closed_since``, also the items closed since then that are canceled or
     done with nothing to check (``items`` and ``older``), one call each, cached
-    the same way.
+    the same way: newest closed first, at most ``closed_events_per_build`` calls
+    (``stats["deferred"]`` names the ones left for a later build,
+    ``stats["failed"]`` the ones that could not be read). Their cache entries are
+    kept by builds that do not ask for them.
 
     An item whose events could not be read gets no entry (unknown), never an
     empty list: "no events" must not be mistaken for "nothing happened"."""
@@ -218,10 +258,17 @@ def _events(run, cfg, items, log, older=None, closed_since=None):
     cache = _load_cache(path)
     fresh = {}
 
-    def show(key, number, last_event):
+    def cached(key, last_event):
         hit = cache.get(key)
         if hit and last_event and hit.get("last") == last_event and hit.get("v") == EVENT_CACHE_VERSION:
-            fresh[key] = hit
+            return hit
+        return None
+
+    def show(key, number, last_event, closed_at=None):
+        mark = {"closed_at": closed_at} if closed_at else {}
+        hit = cached(key, last_event)
+        if hit:
+            fresh[key] = {**hit, **mark}
             return hit["events"]
         try:
             data = run("bot", "item", "show", str(number))
@@ -230,7 +277,7 @@ def _events(run, cfg, items, log, older=None, closed_since=None):
             return None     # unknown, not "no events": the item gets no entry below
         evs = [rules.compact_event(e) for e in (data.get("events") or [])]
         last = (data.get("item") or {}).get("lastEventId") or last_event
-        fresh[key] = {"v": EVENT_CACHE_VERSION, "last": last, "events": evs}
+        fresh[key] = {"v": EVENT_CACHE_VERSION, "last": last, "events": evs, **mark}
         return evs
 
     events, wanted_refs = {}, {}
@@ -246,13 +293,6 @@ def _events(run, cfg, items, log, older=None, closed_since=None):
             for text in texts:
                 for m in rules.REF_EVENT_RE.finditer(text):
                     wanted_refs[m.group(2)] = int(m.group(1))
-    if closed_since is not None:
-        for bot_items in (*items.values(), *(older or {}).values()):
-            for item in bot_items:
-                if _needs_closer(item, closed_since):
-                    evs = show(item["uid"], item.get("number"), item.get("lastEventId"))
-                    if evs is not None:
-                        events[item["uid"]] = evs
     ref_events = {}
     for event_id, number in wanted_refs.items():
         key = f"#{number}"
@@ -260,6 +300,33 @@ def _events(run, cfg, items, log, older=None, closed_since=None):
         for e in evs or []:
             if e["id"] == event_id:
                 ref_events[event_id] = e
+
+    # Last, so that everything the page needs is read first.
+    if closed_since is not None:
+        wanted = sorted((i for bot_items in (*items.values(), *(older or {}).values()) for i in bot_items
+                         if _needs_closer(i, closed_since)), key=_closed_at, reverse=True)
+        budget, deferred, failed = closed_events_per_build(cfg), [], []
+        for item in wanted:
+            fetch = cached(item["uid"], item.get("lastEventId")) is None
+            if fetch and budget <= 0:
+                deferred.append(item["uid"])
+                continue
+            evs = show(item["uid"], item.get("number"), item.get("lastEventId"), closed_at=_closed_at(item))
+            if evs is None:
+                failed.append(item["uid"])
+            else:
+                events[item["uid"]] = evs
+            if fetch:
+                budget -= 1
+                _checkpoint(path, {**cache, **fresh}, log)
+        if stats is not None:
+            stats.update(deferred=deferred, failed=failed)
+
+    keep_since = (now or int(time.time() * 1000)) - SPEND_CLOSED_ITEM_DAYS * DAY_MS
+    for key, entry in cache.items():
+        if key not in fresh and isinstance(entry, dict) and entry.get("v") == EVENT_CACHE_VERSION \
+                and (entry.get("closed_at") or 0) >= keep_since:
+            fresh[key] = entry
     _save_cache(path, fresh)
     return events, ref_events
 

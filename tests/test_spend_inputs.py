@@ -59,11 +59,11 @@ class FakeCli:
         return sum(1 for a in self.calls if a[:3] == ("bot", "item", "list") and "--all" in a)
 
 
-def collect(cli, config=None, cache=None):
+def collect(cli, config=None, cache=None, spend_on=True):
     c = config or conf()
     c["event_cache"] = cache
     with mock.patch.object(source, "_runner", return_value=cli):
-        return source.collect(c, now=NOW, log=lambda msg: None)
+        return source.collect(c, now=NOW, log=lambda msg: None, spend=spend_on)
 
 
 def closed(uid, status, closed_days, links=(), **extra):
@@ -90,17 +90,72 @@ class SpinWindowTests(SpendCase):
         self.assertEqual((b["spinning"]["status"], b["spinning"]["total_tokens"]), ("evaluated", 750))
         self.assertEqual(sum(x["total_tokens"] for x in b.values()), 850)
 
-    def test_s1_and_s2_are_bot_wide_windows(self):
-        auto = {"id": "a1", "name": "Sweep", "enabled": True, "bot": {"botId": "b1"}}
-        ok = [{"automationId": "a1", "status": "completed", "scheduledFor": NOW - h * H} for h in (3, 2, 1)]
-        idle = sitem("i1", "in_progress", 100, lastActivityAt=NOW - 60 * H)
-        snap = mksnap([idle], events={"i1": []}, runs=ok, automations=[auto])
-        self.assertEqual(spend.spin_windows(analyze(snap, conf()), snap),
-                         [{"bot": "b1", "item": None, "start": NOW - 24 * H, "end": None}])
-        failed = [{"automationId": "a1", "status": "failed", "scheduledFor": NOW - h * H} for h in (30, 20, 10)]
-        snap = mksnap([idle], events={"i1": []}, runs=failed, automations=[auto])
-        self.assertEqual(spend.spin_windows(analyze(snap, conf()), snap),
-                         [{"bot": "b1", "item": None, "start": NOW - 30 * H, "end": NOW - 10 * H}])
+    AUTO = {"id": "a1", "name": "Sweep", "enabled": True, "bot": {"botId": "b1"}}
+
+    def others(self):
+        """Spend that says something other than "no progress", plus one item (i1) that does not."""
+        watched = sitem("w1", "waiting", 100, lastActivityAt=NOW - 60 * H,
+                        links=[{"kind": "automation", "ref": "a1", "active": True}])
+        items = [sitem("i1", "in_progress", 100, lastActivityAt=NOW - 60 * H),
+                 sitem("i2", "in_progress", 100, lastActivityAt=NOW - 30 * H),      # moved, before the S1 window
+                 watched, sitem("n1", "needs_you", 100, lastActivityAt=NOW - 60 * H),
+                 closed("c1", "canceled", 3), closed("d1", "done", 3)]
+        events = {"i1": [evt(100, "made")], "i2": [evt(30)], "w1": [evt(100, "made")],
+                  "c1": [evt(72, to="canceled", actor="owner")]}
+        spent = {"i1": 100, "i2": 13000, "w1": 7000, "n1": 20000, "c1": 5000, "d1": 300}
+        return items, events, [rec(5, "b1", uid, n) for uid, n in spent.items()]
+
+    def buckets(self, snap, records):
+        m, view = self.spend_with_spin(snap, records)
+        got = {n: b["total_tokens"] for n, b in m["periods"]["7d"]["buckets"].items() if b["total_tokens"]}
+        return got, [h["rule"] for h in view["bots"][0]["spin"]["hits"]], view
+
+    def test_an_s1_window_takes_only_what_is_already_no_progress(self):
+        items, events, recs = self.others()
+        items = [i for i in items if i["uid"] != "n1"]                # a needs_you item keeps S1 quiet
+        recs = [r for r in recs if r["item"] != "n1"]
+        other = {"id": "a2", "name": "Tick", "enabled": True, "bot": {"botId": "b1"}}
+        ok = [{"automationId": "a2", "status": "completed", "scheduledFor": NOW - h * H} for h in (3, 2, 1)]
+        snap = mksnap(items, events=events, runs=ok, automations=[self.AUTO, other])
+        got, hits, view = self.buckets(snap, recs)
+        self.assertEqual(hits, ["S1"])
+        self.assertEqual(spend.spin_windows(view, snap),
+                         [{"bot": "b1", "item": None, "start": NOW - 24 * H, "end": None, "no_progress_only": True}])
+        self.assertEqual(got, {"spinning": 100, "in_progress_with_progress": 13000, "direction_changed": 5000,
+                               "done_without_evidence": 300, "in_progress_no_progress": 7000})   # the watched wait
+
+    def test_a_needs_you_item_stays_out_under_a_bot_wide_window(self):
+        items, events, recs = self.others()
+        wide = [{"bot": "b1", "item": None, "start": NOW - 24 * H, "end": None, "no_progress_only": True}]
+        b = self.build(mksnap(items, events=events), recs, spin=wide)["periods"]["7d"]["buckets"]
+        self.assertEqual((b["waiting_on_you"]["total_tokens"], b["spinning"]["total_tokens"]), (20000, 100))
+
+    def test_s2_is_not_used_to_slice_spend(self):
+        items, events, recs = self.others()
+        failed = [{"automationId": "a1", "status": "failed", "scheduledFor": NOW - h * H} for h in (140, 72, 1)]
+        snap = mksnap(items, events=events, runs=failed, automations=[self.AUTO])
+        got, hits, view = self.buckets(snap, recs)
+        self.assertEqual(hits, ["S2"])
+        self.assertEqual(spend.spin_windows(view, snap), [])
+        self.assertNotIn("spinning", got)
+        self.assertEqual((got["waiting_on_you"], got["direction_changed"], got["in_progress_with_progress"]),
+                         (20000, 5000, 13000))
+
+    def test_what_the_windows_leave_out_makes_the_status_partial(self):
+        snap = mksnap([s3_item()], events={})
+        self.assertEqual(spend.spin_gaps(analyze(snap, conf()), snap), ["s3_events_unavailable"])
+        watch = sitem("w1", "waiting", 100, links=[{"kind": "automation", "ref": "gone", "active": True}])
+        snap = mksnap([watch], events={})
+        self.assertEqual(spend.spin_gaps(analyze(snap, conf()), snap), ["s1_watch_unmatched"])
+        m = self.build(snap, [rec(5, "b1", "w1", 10)], spin=[], spin_gaps=["s1_watch_unmatched"])
+        row = m["periods"]["7d"]["buckets"]["spinning"]
+        self.assertEqual((row["status"], row["reason"], row["coverage"]),
+                         ("partial", "s1_watch_unmatched", "current_hits_only"))
+        self.assertEqual(m["labels_status"]["spinning"], "partial:s1_watch_unmatched")
+        self.assertIn("spinning", m["periods"]["7d"]["waste"]["candidate_buckets"])
+        full = self.build(snap, [], spin=[])
+        self.assertEqual(full["labels_status"]["spinning"], "evaluated")
+        self.assertEqual(full["periods"]["7d"]["buckets"]["spinning"]["coverage"], "current_hits_only")
 
     def test_s3_is_left_out_when_the_items_events_could_not_be_read(self):
         # A status change may have restarted the count: the money is not called spinning.
@@ -201,6 +256,108 @@ class ClosedEventTests(SpendCase):
             self.assertEqual(old.shown(), [1, 2, 3, 4])
 
 
+# ---------------------------------------------------------------- what a build pays
+
+class CostOfABuildTests(SpendCase):
+    def items(self):
+        return [sitem("i1", "in_progress", 100, lastEventId="e-i1"), sitem("i9", "waiting", 100),
+                closed("i2", "canceled", 2), closed("i3", "done", 4), closed("i4", "canceled", 6),
+                closed("i5", "done", 8), closed("i6", "done", 20)]
+
+    def test_a_cold_json_build_reads_only_what_the_page_reads(self):
+        import monitor
+        cli = FakeCli(self.items(), page=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"event_cache": os.path.join(tmp, "events.json"), "usage": {"enabled": False}}, fh)
+            out = mock.Mock(buffer=mock.Mock())
+            with mock.patch.object(source, "_runner", return_value=cli), mock.patch("sys.stdout", out), \
+                    mock.patch.object(source.time, "time", return_value=NOW / 1000):
+                self.assertEqual(monitor.main(["--json", "--config", path]), 0)
+        # The calls main makes: one open list, the closed list up to 15 days, the open item's events.
+        closed_list = ["bot", "item", "list", "--bot", "Atlas", "--all", "--limit", "100"]
+        open_list = ["bot", "item", "list", "--bot", "Atlas", "--limit", "100"]
+        got = [list(a) for a in cli.calls if a[:2] != ("automations", "runs")]
+        self.assertEqual(got, [["bot", "list"], open_list, closed_list, closed_list + ["--cursor", "2"],
+                               closed_list + ["--cursor", "4"], closed_list + ["--cursor", "6"],
+                               ["bot", "item", "show", "1"], ["automations", "list"]])
+        self.assertEqual(len(cli.calls), len(got) + 1)
+
+    def test_spend_off_gives_the_snapshot_main_gave(self):
+        cli = FakeCli(self.items())
+        snap = collect(cli, spend_on=False)
+        self.assertEqual(cli.shown(), [1])
+        for key in ("older_items", "closed_item_days", "closer_events_unread"):
+            self.assertNotIn(key, snap)
+
+    def test_the_cap_reads_the_newest_first_and_reports_the_rest_as_pending(self):
+        c = conf()
+        c["closed_events_per_build"] = 2
+        done = {n: [raw(48, **{"from": "planned", "to": "canceled" if n in (2, 4) else "done"})] for n in range(2, 7)}
+        recs = [rec(50, "b1", "i2", 500), rec(50, "b1", "i4", 300)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "events.json")
+            seen = []
+            for build in range(3):
+                cli = FakeCli(self.items(), done)
+                snap = collect(cli, config=c, cache=path)
+                seen.append([n for n in cli.shown() if n != 1])
+                m = self.build(snap, recs, commits=Commits())
+                status = (m["labels_status"]["canceled_split"], m["labels_status"]["done_without_evidence"])
+                if build == 0:
+                    self.assertEqual(snap["closer_events_unread"], {"deferred": ["i4", "i5", "i6"], "failed": []})
+                    self.assertNotIn("i4", snap["events"])      # not read yet: no key, never an empty list
+                    self.assertEqual(status, ("not_evaluated:closer_events_pending",) * 2)
+                    self.assertEqual(m["closer_events_pending"], 3)
+                    row = m["periods"]["7d"]["buckets"]["canceled_by_bot"]
+                    self.assertEqual((row["status"], row["reason"], row["pending_items"]),
+                                     ("not_evaluated", "closer_events_pending", 1))
+            self.assertEqual(seen, [[2, 3], [4, 5], [6]])
+            self.assertEqual(status, ("evaluated", "evaluated"))
+            self.assertEqual(m["closer_events_pending"], 0)
+            # A page build in between asks for none of them and drops none of them.
+            collect(FakeCli(self.items()), config=c, cache=path, spend_on=False)
+            again = FakeCli(self.items(), done)
+            collect(again, config=c, cache=path)
+            self.assertEqual(again.shown(), [])
+
+    def test_one_failed_read_is_pending_not_evaluated(self):
+        snap = collect(FakeCli(self.items(), fail_show=(4,)))
+        m = self.build(snap, [], commits=Commits())
+        self.assertEqual(m["labels_status"]["canceled_split"], "not_evaluated:closer_events_pending")
+        self.assertEqual(m["labels_status"]["done_without_evidence"], "evaluated")
+        self.assertEqual(m["closer_events_pending"], 1)
+
+    def test_a_killed_build_keeps_what_it_read(self):
+        class Killed(BaseException):
+            pass
+
+        cli = FakeCli(self.items())
+
+        def run(*args):
+            if args[:4] == ("bot", "item", "show", "4"):
+                raise Killed()
+            return cli(*args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "events.json")
+            with self.assertRaises(Killed):
+                collect(run, cache=path)
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(sorted(json.load(fh)), ["i1", "i2", "i3"])
+            self.assertEqual(os.listdir(tmp), ["events.json"])
+
+    def test_the_page_limit_is_not_reported_as_30_days(self):
+        rows = [sitem(f"i{n}", "done", 2000, n * 12, links=[pr_link("o/r#1")]) for n in range(1, 101)]
+        snap = collect(FakeCli(rows, page=1))       # 60 pages of one row, half a day apart: day 30 is row 60
+        self.assertEqual(snap["closed_item_days"], 30)
+        rows = [sitem(f"i{n}", "done", 2000, n * 2.4, links=[pr_link("o/r#1")]) for n in range(1, 101)]
+        snap = collect(FakeCli(rows, page=1))       # 60 rows reach back 6 days only
+        self.assertEqual(snap["closed_item_days"], 6)
+        self.assertFalse(spend.build(snap, conf(), [], now=NOW)["redundancy"]["delivery_history_complete"])
+
+
 # ---------------------------------------------------------------- the 30-day closed horizon
 
 class HorizonTests(SpendCase):
@@ -281,10 +438,20 @@ class LinkTimeTests(SpendCase):
         self.assertEqual(labels(m, "7d", "busy_no_progress"), [])
         self.assertEqual(week["buckets"]["in_progress_with_progress"]["total_tokens"], 60000)
 
-    def test_a_link_no_event_added_stays_unknown(self):
+    def test_a_link_no_event_added_stays_unknown_and_says_so(self):
         m, week = self.scenario(PR)
         self.assertEqual(labels(m, "7d", "busy_no_progress"), [])
         self.assertEqual(week["buckets"]["progress_unknown"]["total_tokens"], 60000)
+        self.assertEqual(checked(m, "7d", "busy_no_progress"), [])      # a hand-made snapshot claims no link times
+        # What the collector's snapshot says: its events date links, and none dates this one.
+        snap, recs, wins = busy_scenario()
+        snap["link_times_from_events"] = True
+        snap["items"]["b1"][0]["links"].append(PR)
+        m = self.build(snap, recs, windows=wins, commits=Commits())
+        [why] = checked(m, "7d", "busy_no_progress")
+        self.assertEqual(why["reason"], "link_time_unknown")
+        self.assertEqual(why["evidence"]["d"], {"met": None, "new_links": 0, "unknown_links": 1})
+        self.assertTrue(collect(FakeCli([]))["link_times_from_events"])
 
     def test_without_events_busy_falls_back(self):
         snap, recs, wins = busy_scenario()

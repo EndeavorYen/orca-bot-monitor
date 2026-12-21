@@ -94,13 +94,15 @@ def git_commits(path, since_ms, until_ms):
 
 
 def spin_windows(view, snap):
-    """The S1-S3 hits of the view model (``history``) as ``build(spin=...)`` windows, or None when
-    the view has no spin model.
+    """The S1 and S3 hits of the view model (``history``) as ``build(spin=...)`` windows, or None
+    when the view has no spin model.
 
-    S1 and S2 are about the bot (item None): from the start of the S1 window to now, and from the
-    first to the last failure in S2's streak. S3 is about one item, from its first counted attempt
-    to now; it is left out when that item's events could not be read, because a status change may
-    have restarted the count."""
+    S1 is about the bot (item None): from the start of its window to now. It is marked
+    ``no_progress_only``, so ``build`` lets it take only what would otherwise be "in progress, no
+    progress" (an unmarked bot-wide window takes everything not delivered). S3 is about one item, from
+    its first counted attempt to now; it is left out when that item's events could not be read,
+    because a status change may have restarted the count. S2 is not here: it says a schedule keeps
+    failing, and no spend can be tied to that schedule's runs."""
     bots = view.get("bots") if isinstance(view, dict) else None
     if not isinstance(bots, list) or not all(isinstance(b, dict) and isinstance(b.get("spin"), dict) for b in bots):
         return None
@@ -111,14 +113,28 @@ def spin_windows(view, snap):
             rule = hit.get("rule")
             if rule == "S1":
                 item, start, end = None, hit.get("since"), None
-            elif rule == "S2":
-                item, start, end = None, hit.get("first_at"), hit.get("last_at")
             elif rule == "S3" and hit.get("uid") in known:
                 item, start, end = hit["uid"], hit.get("first_at"), None
             else:
                 continue
-            out.append({"bot": b.get("id"), "item": item, "start": start, "end": end})
+            window = {"bot": b.get("id"), "item": item, "start": start, "end": end}
+            if rule == "S1":
+                window["no_progress_only"] = True
+            out.append(window)
     return out
+
+
+def spin_gaps(view, snap):
+    """Why ``spin_windows`` of the same view does not cover everything (empty when it does)."""
+    if spin_windows(view, snap) is None:
+        return []
+    known, gaps = snap.get("events") or {}, set()
+    for b in view["bots"]:
+        if b["spin"].get("s1_excluded") == "watching":
+            gaps.add("s1_watch_unmatched")      # a watch that cannot be tied to its runs: S1 not judged
+        if any(h.get("rule") == "S3" and h.get("uid") not in known for h in b["spin"].get("hits") or []):
+            gaps.add("s3_events_unavailable")
+    return sorted(gaps)
 
 
 def records_from_usage(keep):
@@ -283,23 +299,37 @@ class _Ctx:
     pass
 
 
-def _spinning(c, rec):
+def _spinning(c, rec, item, narrow=False):
+    """In a window of this bot for ``item`` (None: bot-wide). ``narrow``: the ``no_progress_only`` ones."""
     for w in c.spin or ():
-        if w.get("bot") == rec["bot"] and (w.get("item") in (None, rec["item"])) \
+        if w.get("bot") == rec["bot"] and w.get("item") == item and bool(w.get("no_progress_only")) == narrow \
                 and (w.get("start") or 0) <= rec["ts"] < (w.get("end") or c.now + 1):
             return True
     return False
 
 
 def _bucket(c, rec, start, end, moved):
+    name = _item_bucket(c, rec, start, end, moved)
+    # An S1 window says the bot's items did not move, not what each message bought: it only takes
+    # what is already "no progress", and never a watched wait ("waiting" is not spinning).
+    if name == "in_progress_no_progress" and _spinning(c, rec, None, narrow=True):
+        f = c.facts[rec["item"]]
+        if not (f["status"] == "waiting" and f["watching"]):
+            return "spinning"
+    return name
+
+
+def _item_bucket(c, rec, start, end, moved):
     f = c.facts.get(rec["item"])
+    # The item's own window, or an unmarked bot-wide one.
+    of_item = _spinning(c, rec, None) or (rec["item"] is not None and _spinning(c, rec, rec["item"]))
     if f is None:
         # Nothing says it was delivered, so a spin window can still claim it.
-        return "spinning" if _spinning(c, rec) else "item_unknown"
+        return "spinning" if of_item else "item_unknown"
     status = f["status"]
     if status == "done" and f["delivered"] and start <= f["closed_at"] <= end:
         return "delivered"          # completed inside the period, like the delivery count
-    if _spinning(c, rec):
+    if of_item:
         return "spinning"
     if status == "canceled":
         return {"owner": "direction_changed", "bot": "canceled_by_bot"}.get(f["closer"], "canceled_unknown")
@@ -378,13 +408,20 @@ def _busy(c, f, spend, median, start, end, days, bot):
             "median_per_item": round(median, 6) if c.priced else median, "multiple": multiple, "amount": amount}
     moved = [e for e in evs if e.get("kind") == "status" and (e.get("at") or 0) >= first]
     ev_c = {"met": not moved, "status_events": len(moved), "since": first}
-    fresh = [t for t in (_link_time(l, evs) for l in history.evidence_links(f["item"])) if t is None or t >= first]
+    times = [_link_time(l, evs) for l in history.evidence_links(f["item"])]
+    fresh = [t for t in times if t is None or t >= first]
     ev_d = {"met": not fresh, "new_links": len(fresh)}
+    # Nothing known to be new, but a link no event dates: (d) cannot be judged either way.
+    undated = c.link_times and bool(fresh) and all(t is None for t in fresh)
+    if undated:
+        ev_d = {"met": None, "new_links": 0, "unknown_links": len(fresh)}
     evidence = {"a": ev_a, "b": ev_b, "c": ev_c, "d": ev_d, "e": None}
     if f["role"] in NO_PR_ROLES:
         # A research bot is not expected to leave a PR or a commit: (d) and (e) are not looked at.
         evidence["d"] = {"met": True, "skipped": "role"}
         evidence["e"] = {"met": True, "skipped": "role"}
+    elif ev_c["met"] and undated:
+        return None, _entry("busy_no_progress", "link_time_unknown", evidence=evidence, **base)
     elif ev_c["met"] and ev_d["met"]:
         n, trees = _item_commits(c, f, first, c.now)
         evidence["e"] = {"met": n == 0 if n is not None else None, "commits": n, "worktrees": trees, "since": first}
@@ -451,15 +488,25 @@ def _period(c, days):
         value = agg.cost if priced else agg.total
         row = {**agg.out(priced), "waste": waste, "status": "evaluated",
                "share_pct": _pct(value, att_value), "share_basis": "cost" if priced else "tokens"}
-        if name == "spinning" and c.spin is None:
-            row["status"] = "not_evaluated"
-            row["reason"] = "spin_source_unavailable"
-        if name in CLOSER_BUCKETS and not c.closer_ok:
+        if name == "spinning":
+            if c.spin is None:
+                row["status"] = "not_evaluated"
+                row["reason"] = "spin_source_unavailable"
+            else:
+                row["coverage"] = "current_hits_only"   # a spin that ended earlier is not counted
+                if c.spin_gaps:
+                    row["status"] = "partial"
+                    row["reason"] = c.spin_gaps[0]
+                    row["reasons"] = list(c.spin_gaps)
+        why, missing = c.canceled_gap
+        if name in CLOSER_BUCKETS and why:
             # Nobody can say who closed the item without its events: 0 here is not "checked, clean".
             row["status"] = "not_evaluated"
-            row["reason"] = "closer_events_unavailable"
+            row["reason"] = why
+            if why == "closer_events_pending":
+                row["pending_items"] = missing
         buckets[name] = row
-    candidate = [n for n, w in BUCKETS if w == "candidate" and buckets[n]["status"] == "evaluated"]
+    candidate = [n for n, w in BUCKETS if w == "candidate" and buckets[n]["status"] != "not_evaluated"]
     unknown = [n for n, w in BUCKETS if w == "unknown"]
     waste = {"candidate_buckets": candidate,
              "candidate_tokens": sum(buckets[n]["total_tokens"] for n in candidate),
@@ -724,22 +771,39 @@ def _labels_status(c):
     return {
         "busy_no_progress": verdict(git, (not open_items or any(f["events"] is not None for f in open_items),
                                           "events_unavailable")),
-        "done_without_evidence": verdict((c.closer_ok, "closer_events_unavailable"), git),
+        "done_without_evidence": verdict((not c.done_gap[0], c.done_gap[0]), git),
         "cost_no_delivery": verdict(*history, (ages, "bot_age_unverifiable")),
         "overlap": verdict((c.handoffs is not None, "handoff_source_unavailable")),
         "no_work": verdict(history[0], (c.runs_days >= days, "runs_history_incomplete"), history[1],
                            (ages, "bot_age_unverifiable")),
-        "spinning": verdict((c.spin is not None, "spin_source_unavailable")),
-        "canceled_split": verdict((c.closer_ok, "closer_events_unavailable")),
+        "spinning": f"partial:{c.spin_gaps[0]}" if c.spin is not None and c.spin_gaps
+        else verdict((c.spin is not None, "spin_source_unavailable")),
+        "canceled_split": verdict((not c.canceled_gap[0], c.canceled_gap[0])),
     }
 
 
+def _closer_gap(facts, unread):
+    """(reason | None, items still to read) for closed items whose closer matters. ``unread`` is the
+    snapshot's ``closer_events_unread``. Some left to a later build, or some read and others not:
+    pending, never "evaluated" on part of the data. Events for none of them: the source is not there."""
+    missing = {f["uid"] for f in facts if f["events"] is None}
+    if not missing:
+        return None, 0
+    deferred = missing & set((unread or {}).get("deferred") or ())
+    pending = deferred | (missing & set((unread or {}).get("failed") or ()))
+    if deferred or (pending and len(missing) < len(facts)):
+        return "closer_events_pending", len(pending)
+    return ("closer_events_unavailable", 0) if len(missing) == len(facts) else (None, 0)
+
+
 def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, handoffs=None, commits=None,
-          read_days=REDUNDANCY_DAYS, closed_item_days=None, runs_days=None, usage_complete=None, redact=False):
+          read_days=REDUNDANCY_DAYS, closed_item_days=None, runs_days=None, usage_complete=None, redact=False,
+          spin_gaps=()):
     """The spend model for one snapshot. ``records`` come from ``records_from_usage``.
 
     ``spin``: list of {"bot", "item" (or None), "start", "end"} windows, or None when no source
-    exists (``spin_source: unavailable``). ``handoffs``: list of {"bots": [id, id]}, or None.
+    exists (``spin_source: unavailable``). ``spin_gaps``: what those windows leave out
+    (``spin_gaps``); the spinning status then says ``partial``. ``handoffs``: list of {"bots": [id, id]}, or None.
     ``commits``: ``commits(path, since_ms, until_ms)``, or None. ``read_days``: how far back the logs
     were read. ``closed_item_days`` / ``runs_days``: how far back closed items and automation runs are
     listed (default: what the snapshot says, else what the page lists)."""
@@ -755,6 +819,7 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
     c.windows, c.commits = windows or {}, commits
     c.spin = [w for w in spin if isinstance(w, dict)] if isinstance(spin, list) else None
     c.spin_source = "provided" if c.spin is not None else "unavailable"
+    c.spin_gaps = list(spin_gaps or ())
     c.handoffs = {frozenset(h["bots"]) for h in handoffs if isinstance(h, dict) and len(h.get("bots") or ()) == 2} \
         if isinstance(handoffs, list) else None
     prices = cfg.get("prices")
@@ -768,10 +833,13 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
         for item in all_items(snap, b["id"]):
             if item.get("uid"):
                 c.facts[item["uid"]] = _facts(item, b["id"], c.roles.get(b.get("name")), _events_of(events, item["uid"]), c.now)
-    # Who closed an item is known only from its events. Only canceled items and done ones with
-    # nothing to check need it (and only those are fetched).
-    needing = [f for f in c.facts.values() if f["status"] == "canceled" or f["level"] == "L1"]
-    c.closer_ok = not needing or any(f["events"] is not None for f in needing)
+    # Who closed an item is known only from its events. It matters for canceled items and for done
+    # ones with nothing to check, closed in the last 30 days (the ones the source reads).
+    recent = [f for f in c.facts.values() if f["closed_at"] >= c.now - REDUNDANCY_DAYS * DAY_MS]
+    unread = snap.get("closer_events_unread")
+    c.canceled_gap = _closer_gap([f for f in recent if f["status"] == "canceled"], unread)
+    c.done_gap = _closer_gap([f for f in recent if f["level"] == "L1" and f["role"] not in NO_PR_ROLES], unread)
+    c.link_times = bool(snap.get("link_times_from_events"))
     c.records = []
     for r in records:
         cost = usage.message_cost(prices, r.get("model"), r.get("variant"), r["tokens"]) if c.priced else None
@@ -781,6 +849,7 @@ def build(snap, cfg, records, windows=None, now=None, periods=None, spin=None, h
         "status": "ok", "estimate": True, "basis": "api_price_estimate", "now": c.now, "prices": pinfo,
         "spin_source": c.spin_source, "git_source": "provided" if commits is not None else "unavailable",
         "usage_complete": usage_complete, "labels_status": _labels_status(c),
+        "closer_events_pending": sum(n for why, n in (c.canceled_gap, c.done_gap) if why == "closer_events_pending"),
         "thresholds": {**{k: _num(c.th, k) for k in ("busy_cost_multiple", "busy_cost_amount", "coverage_min_pct")},
                        "busy_dispatches": threshold(c.th, "busy_dispatches")},
         "periods": {f"{d}d": _period(c, d) for d in days_list},
