@@ -23,7 +23,7 @@ from botmonitor.config import DEFAULTS, load_config
 from botmonitor.i18n import DEFAULT_LANGUAGE, LANGUAGES, PSEUDO, SWITCH_TO, config_language, pick_language
 from botmonitor import serve as live_server
 from botmonitor import spend, usage
-from botmonitor.render import render_page, render_waiting_page
+from botmonitor.render import inbox_view, render_page, render_waiting_page
 from botmonitor.source import OrcaError, collect, load_demo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -144,6 +144,25 @@ def run_server(args):
                              render=lambda built, lang: render_for(built, lang, demo=args.demo, live=live), pick=pick)
 
 
+def print_json(args):
+    """``--json``: the inbox as JSON on stdout (UTF-8, whatever the console code page). Errors stay JSON too."""
+    out = getattr(sys.stdout, "buffer", None)
+    try:
+        payload = {"ok": True, "inbox": inbox_view(build_model(args)["model"])}
+        code = 0
+    except (OrcaError, FileNotFoundError) as exc:
+        payload, code = {"ok": False, "error": str(exc)}, 2
+    except Exception as exc:  # anything else still answers in JSON, so a front end never parses a traceback
+        payload, code = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 2
+    text = json.dumps(payload, ensure_ascii=False)
+    if out is not None:
+        out.write(text.encode("utf-8") + b"\n")
+        out.flush()
+    else:
+        print(text)
+    return code
+
+
 def write_atomic(path, text):
     """Write to a temp file in the same folder, then rename: a reader sees the old page or the new one."""
     folder = os.path.dirname(os.path.abspath(path))
@@ -170,6 +189,8 @@ def main(argv=None):
     ap.add_argument("--lang", choices=[*LANGUAGES, PSEUDO],
                     help="default page language (default from config; else en, and the browser's in --serve)")
     ap.add_argument("--dump-snapshot", metavar="PATH", help="also write the raw snapshot JSON (keep it out of git)")
+    ap.add_argument("--json", action="store_true",
+                    help="print the inbox (answer and cards, every language) as JSON on stdout; write no page")
     live = ap.add_argument_group("live mode")
     live.add_argument("--serve", action="store_true",
                       help="serve a page on 127.0.0.1 that updates itself while open, instead of writing --out")
@@ -180,8 +201,12 @@ def main(argv=None):
                            f" minimum {live_server.MIN_TTL})")
     live.add_argument("--no-browser", action="store_true", help="with --serve, do not open a browser")
     args = ap.parse_args(argv)
+    if args.json and args.serve:
+        ap.error("--json prints once and exits; it cannot be combined with --serve")
     if args.serve:
         return run_server(args)
+    if args.json:
+        return print_json(args)
     try:
         model, pages = static_pages(args)
     except (OrcaError, FileNotFoundError) as exc:

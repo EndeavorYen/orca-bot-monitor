@@ -112,7 +112,7 @@ You need Python 3.9 or newer and the Orca CLI. The CLI command is taken from `$O
 
 ```
 python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
-                   [--redact] [--demo] [--lang en|zh-TW|pseudo] [--dump-snapshot FILE]
+                   [--redact] [--demo] [--lang en|zh-TW|pseudo] [--dump-snapshot FILE] [--json]
                    [--serve [--port 8765] [--ttl 30] [--no-browser]]
 ```
 
@@ -122,6 +122,7 @@ python3 monitor.py [--config FILE] [--out out/index.html] [--refresh 300]
 - `--lang` sets the default language. Every run also writes the other language next to `--out` (`out/index.zh-TW.html` beside an English `out/index.html`, or `out/index.en.html` beside a Chinese one); the link at the top right of the page switches between them and is labelled in the other language ("中文" on the English page, "English" on the Chinese one).
 - Which language opens. **Static files:** each file shows its own language, so a single shared file always reads as it says; `?lang=` opens the other file, and after a reader clicks the switch the files follow that choice (kept in the browser). The browser language is never used for static files. **Live mode:** `?lang=`, then the reader's last click on the switch (a cookie), then `language` in the config, then the browser language (any Chinese opens zh-TW, anything else English).
 - `language` in the config may be written `en`, `EN`, `zh-TW`, `zh_TW`, `zh-tw` or `zh`. Anything else prints one warning and uses the default.
+- `--json` prints the inbox as JSON on stdout (UTF-8) and writes no page. It holds the answer sentence and the cards (each with its link or `orca bot item show <n>` command), plus the folded sections Keep an eye on, Done today and Team, all worded in every language. Errors print `{"ok": false, "error": ...}` and exit 2. Fields are only ever added. The Orca plugin in `plugin/` reads it, so the rules stay in one place.
 - `--lang pseudo` (or `?lang=pseudo` in live mode) is a test language for layout and missing strings: English about 40% longer, accented and in brackets. Plain English on that page is text that skipped the string table.
 
 ## Configuration

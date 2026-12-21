@@ -10,7 +10,7 @@ import math
 import os
 
 from .analyze import BLOCKERS, DAY_MS, HOUR_MS, SIGNALS
-from .i18n import LANG_COOKIE, SWITCH_TO, localize, strings
+from .i18n import LANG_COOKIE, LANGUAGES, SWITCH_TO, localize, strings
 from .office import cubicle_svg, lounge_figure_svg, shirt_for
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -508,6 +508,122 @@ def render_panels(model, t, clock):
     bots = _bot_order(model["bots"])
     return ('<div class="scrim" data-scrim hidden></div>'
             + "".join(render_panel(i, b, model, t, clock) for i, b in enumerate(bots)))
+
+
+INBOX_SCHEMA = 1
+
+
+def _inbox_text(model, t, clock, cards):
+    """The answer and the cards as plain text in ``t``'s language: the same words the HTML page shows."""
+    tot, th, red = model["totals"], model["thresholds"], model["redacted"]
+    done = sum(len(b["done_today"]) for b in model["bots"])
+    if cards:
+        oldest = wait_start(cards[0], model["now"])
+        answer = t("answer_act", n=len(cards))
+        sub = t["answer_sub_act"].format(age=_wait_span(model["now"] - oldest, t), warn=tot["warn"], done=done)
+    else:
+        answer = t["answer_none"]
+        sub = t["answer_sub_calm"].format(warn=tot["warn"], done=done)
+    out = []
+    for s in cards:
+        verb = t["verb_" + VERB[s["kind"]]]
+        title = s["title"] if s["title"] and s["title"] != s["ref"] else ""
+        out.append({
+            "kind_label": signal_label(s["kind"], t, th),
+            "ago": clock.ago(wait_start(s, model["now"])),
+            "ref": s["ref"],
+            "title": _clip_text(title, TITLE_MAX),
+            "reason": card_reason(s, t, th, red),
+            "verb": verb,
+        })
+    return {"answer": answer, "sub": sub, "cards": out, **_sections_text(model, t, clock)}
+
+
+def _title_or_empty(item):
+    return _clip_text(item["title"], TITLE_MAX) if item["title"] and item["title"] != item["ref"] else ""
+
+
+def _done_rows(model):
+    """Done today across bots, newest first (the page's order)."""
+    return sorted(((b["name"], d) for b in model["bots"] for d in b["done_today"]), key=lambda x: -x[1]["at"])
+
+
+def _sections_text(model, t, clock):
+    """The folded sections under the cards, as the page words them: keep an eye on, done today, team."""
+    th = model["thresholds"]
+    done = _done_rows(model)
+    team = []
+    for b in _bot_order(model["bots"]):
+        team.append({
+            "state_label": t["st_" + team_state(b)],
+            "doing": _clip_text(_doing(b, t) or t["team_none"], TITLE_MAX),
+            "paused_label": t["paused"] if b["paused"] else "",
+            "counts": t["team_counts"].format(n=b["open"], done=len(b["done_today"])),
+            "ago": clock.ago(b["last"]),
+        })
+    return {
+        "sections": {
+            "attention": t("sec_attention", n=len(model["warn"])),
+            "done": t("sec_done", n=len(done)),
+            "team": t["sec_team"],
+            "team_empty": t["team_empty"],
+        },
+        "attention": [{"kind_label": signal_label(s["kind"], t, th), "ref": s["ref"], "title": _title_or_empty(s),
+                       "reason": signal_why(s, t, th), "ago": clock.ago(s["at"])} for s in model["warn"]],
+        "done_today": [{"ref": d["ref"], "title": _title_or_empty(d), "ago": clock.ago(d["at"])} for _, d in done],
+        "team": team,
+    }
+
+
+def inbox_view(model):
+    """Machine-readable inbox for other front ends (the Orca plugin): ``monitor.py --json``.
+
+    The rules stay here: this is the same lists, order and wording as the
+    page's answer, cards and folded sections, given in every language, so a
+    front end only picks a language and draws. Each neutral list (``cards``,
+    ``attention``, ``done_today``, ``team``) lines up index for index with the
+    list of the same name under ``text[lang]``. Redacted models carry no link
+    and no command.
+
+    New fields are added without changing ``schema``; a front end must treat a
+    missing list as "this monitor does not have it". ``spinning`` is the
+    extension point for the spinning section (PR-4): ``None`` until the monitor
+    shows it, then a list in the same neutral/text shape. ``spend`` (M-4) will
+    be another optional block.
+    """
+    cards = action_items(model)
+    red = model["redacted"]
+    neutral = []
+    for s in cards:
+        n = None if red else item_number(s.get("number"))
+        neutral.append({
+            "kind": s["kind"],
+            "verb": VERB[s["kind"]],
+            "bot": s["bot"],
+            "target": s.get("target"),
+            "since": int(wait_start(s, model["now"])),
+            "link": None if red else s.get("link"),
+            "command": ITEM_COMMAND.format(n=n) if n is not None else None,
+        })
+    text = {}
+    for lang in LANGUAGES:
+        t = strings(lang)
+        local = localize(model, t)
+        text[lang] = _inbox_text(local, t, Clock(model["now"], model.get("timezone"), t), action_items(local))
+    return {
+        "schema": INBOX_SCHEMA,
+        "now": model["now"],
+        "count": len(cards),
+        "watch": model["totals"]["warn"],
+        "redacted": red,
+        "cards": neutral,
+        "attention": [{"kind": s["kind"], "bot": s["bot"], "at": int(s["at"]) if s["at"] else None} for s in model["warn"]],
+        "done_today": [{"bot": name, "at": int(d["at"])} for name, d in _done_rows(model)],
+        "team": [{"name": b["name"], "state": team_state(b), "paused": bool(b["paused"]), "open": b["open"],
+                  "done_today": len(b["done_today"]), "last": int(b["last"]) if b["last"] else None} for b in _bot_order(model["bots"])],
+        "spinning": None,
+        "text": text,
+    }
 
 
 def _fold(key, title, body, open_=False):
