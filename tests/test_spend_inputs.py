@@ -461,5 +461,48 @@ class LinkTimeTests(SpendCase):
         self.assertEqual({c["reason"] for c in checked(m, "7d", "busy_no_progress")}, {"events_unavailable"})
 
 
+class CacheWriteTests(unittest.TestCase):
+    """The event cache is written to a temp file and renamed: concurrent writers never leave a mixed file."""
+
+    def test_concurrent_saves_leave_one_whole_cache_and_no_temp_file(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cache", "events.json")
+            caches = [{f"i{n}": {"events": ["x" * 2000] * 50, "writer": n}} for n in range(6)]
+            seen, stop = [], threading.Event()
+
+            def read():
+                while not stop.is_set():
+                    if os.path.exists(path):
+                        seen.append(source._read_cache(path))
+
+            def write(cache):
+                for _ in range(5):
+                    source._save_cache(path, cache)
+
+            reader = threading.Thread(target=read)
+            reader.start()
+            writers = [threading.Thread(target=write, args=(c,)) for c in caches]
+            for w in writers:
+                w.start()
+            for w in writers:
+                w.join()
+            stop.set()
+            reader.join()
+            with open(path, encoding="utf-8") as fh:
+                self.assertIn(json.load(fh), caches)
+            self.assertTrue(all(s in caches for s in seen if s))
+            self.assertEqual(os.listdir(os.path.dirname(path)), ["events.json"])
+
+    def test_a_refused_rename_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "events.json")
+            with mock.patch.object(source.os, "replace", side_effect=PermissionError), \
+                    mock.patch.object(source.time, "sleep"):
+                with self.assertRaises(PermissionError):
+                    source._save_cache(path, {"a": 1})
+            self.assertEqual(os.listdir(tmp), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,11 +23,13 @@ import {
   shell,
   Spinner,
   Stack,
+  Tab,
+  Tabs,
   Text,
   type PanelContext
 } from 'orca'
-import type { FullPage, Inbox, InboxCard, InboxCardText, InboxResult, Lang, TeamState } from './protocol'
-import { ageInReason, clock, errorHint, fill, langFor, repeats, SETTINGS_PATH, UI, webLink } from './text'
+import type { FullPage, Inbox, InboxCard, InboxCardText, InboxResult, Lang, Spend, SpendResult, TeamState } from './protocol'
+import { ageInReason, clock, errorHint, fill, langFor, repeats, SETTINGS_PATH, statementPage, UI, webLink, worthLink } from './text'
 
 export { langFor } from './text'
 
@@ -40,6 +42,23 @@ const demoMode = atom<boolean | null>(null)
 const slowFor = atom<number | null>(null)
 /** When the first read counts as slow. */
 const SLOW_MS = 20_000
+/** Which tab is shown, remembered between runs; the spend tab reads only once it is shown. */
+const tab = atom<'inbox' | 'spend'>('tab', 'inbox', { persist: 'plugin' })
+const spendResult = atom<SpendResult | null>(null)
+const spendBusy = atom(false)
+
+/** The spend tab's read (`monitor.py --json --spend`): its own request and its own, longer timeout. */
+async function loadSpend(force: boolean): Promise<void> {
+  if (read(spendBusy)) return
+  set(spendBusy, true)
+  try {
+    set(spendResult, await plugin.request('spend.get', { force }, { timeoutMs: 120_000 }))
+  } catch (e) {
+    set(spendResult, { ok: false, error: (e as Error).message, fetchedAt: Date.now() })
+  } finally {
+    set(spendBusy, false)
+  }
+}
 
 async function load(force: boolean): Promise<void> {
   set(busy, true)
@@ -66,6 +85,7 @@ export function setup(ctx: PanelContext): void {
   )
   // Load at once in Orca's language; the language setting, when it answers, only re-words.
   void load(false)
+  if (read(tab) === 'spend') void loadSpend(false)
   void plugin
     .request('inbox.mode')
     .then((m) => set(demoMode, m.demo))
@@ -323,6 +343,287 @@ export function Loading({ l, demo, slow }: { l: Lang; demo: boolean | null; slow
 }
 
 export default function Panel() {
+  const t = UI[read(lang)]
+  return (
+    <Tabs
+      label={t.tabs}
+      value={read(tab)}
+      onChange={(value) => {
+        const next = value === 'spend' ? 'spend' : 'inbox'
+        set(tab, next)
+        if (next === 'spend' && !read(spendResult)) void loadSpend(false)
+      }}
+    >
+      <Tab value="inbox" label={t.tabInbox} icon="bell">
+        <InboxView />
+      </Tab>
+      <Tab value="spend" label={t.tabSpend}>
+        <SpendView />
+      </Tab>
+    </Tabs>
+  )
+}
+
+/** "Open the full statement": the --serve address's statement in the browser, the static file to
+ *  open by hand, or where to set it up. */
+function StatementAction({ page, label }: { page: FullPage | undefined; label: string }) {
+  const l = read(lang)
+  const t = UI[l]
+  const target = statementPage(page, l)
+  if (target.kind === 'url') {
+    const url = target.url
+    return (
+      <Row gap="sm" align="center" wrap>
+        <Button icon="open-external" variant="outline" size="sm" tooltip={t.statementOpenHint} onPress={() => shell.openExternal(url)}>
+          {label}
+        </Button>
+        <Text size="xs" muted>
+          {url}
+        </Text>
+      </Row>
+    )
+  }
+  if (target.kind === 'file') {
+    return (
+      <Stack gap="xs">
+        <Text size="xs" muted>
+          {t.statementFile}
+        </Text>
+        <CodeView code={target.path} wrap />
+      </Stack>
+    )
+  }
+  return <Text size="sm">{fill(t.statementNone, { path: SETTINGS_PATH[l] })}</Text>
+}
+
+function SpendFooter({ r }: { r: SpendResult | null }) {
+  const t = UI[read(lang)]
+  return (
+    <Row justify="between" align="center" gap="xs">
+      <Text size="xs" muted>
+        {r ? fill(t.updated, { time: clock(r.fetchedAt) }) : ' '}
+      </Text>
+      {read(spendBusy) ? (
+        <Spinner label={t.spendLoading} labelHidden />
+      ) : (
+        <IconButton icon="refresh" label={t.refresh} tooltip={t.refresh} variant="ghost" size="sm" onPress={() => loadSpend(true)} />
+      )}
+    </Row>
+  )
+}
+
+/** The headline, the four key numbers and the things worth a look, as monitor.py words them.
+ *  The first screen answers "how much, and is anything worth a look": headline, the worth-a-look
+ *  count and the way to the full statement come before the key numbers and the cards. */
+function SpendNumbers({ spend, pending, page }: { spend: Spend; pending: boolean; page: FullPage | undefined }) {
+  const l = read(lang)
+  const t = UI[l]
+  const text = spend.text[l]
+  return (
+    <Stack gap="md">
+      <Box border radius="md" padding="sm" background="card" direction="column" gap="xs">
+        <Row gap="xs" align="center" wrap>
+          <Text size="xs" muted>
+            {text.period}
+          </Text>
+          {pending ? <Badge tone="warning">{t.notFinal}</Badge> : null}
+        </Row>
+        <Heading level={1}>{text.headline}</Heading>
+        {text.unpriced ? <Text size="sm">{text.unpriced}</Text> : null}
+        {text.parts ? <Text size="sm">{text.parts}</Text> : null}
+        <Text size="xs" muted>
+          {text.range}
+        </Text>
+        {text.warnings.map((w) => (
+          <Text size="xs" tone="warning">
+            {w}
+          </Text>
+        ))}
+        <Text size="sm" weight="medium">
+          {text.worth_head}
+        </Text>
+      </Box>
+      <StatementAction page={page} label={t.statementOpen} />
+      <Stack gap="xs">
+        {text.kpis.map((k, i) => (
+          <Box border radius="sm" padding="sm" direction="column" gap="none">
+            <Row justify="between" align="center" gap="xs" wrap>
+              <Text size="xs" muted>
+                {k.label}
+              </Text>
+              {spend.kpis[i]?.state === 'not_evaluated' ? <Badge tone="neutral">{t.notChecked}</Badge> : null}
+            </Row>
+            <Text weight="semibold">{k.value}</Text>
+            {k.note ? (
+              <Text size="xs" muted>
+                {k.note}
+              </Text>
+            ) : null}
+          </Box>
+        ))}
+      </Stack>
+      <Stack gap="xs">
+        <Heading level={2}>{text.worth_head}</Heading>
+        {text.worth_sub ? (
+          <Text size="xs" muted>
+            {text.worth_sub}
+          </Text>
+        ) : null}
+        {text.worth.map((w, i) => (
+          <Box border radius="sm" padding="sm" direction="column" gap="xs">
+            <Row gap="xs" align="center" wrap>
+              <Badge tone="neutral">{w.label}</Badge>
+              {w.span ? (
+                <Text size="xs" muted>
+                  {w.span}
+                </Text>
+              ) : null}
+            </Row>
+            <Text size="sm" weight="semibold">
+              {joinParts(w.who, w.amount)}
+            </Text>
+            {w.work ? <Text size="sm">{w.work}</Text> : null}
+            {w.evidence.length ? (
+              <Collapsible title={fill(t.evidence, { n: String(w.evidence.length) })}>
+                <List label={w.label}>
+                  {w.evidence.map((x) => (
+                    <ListItem>
+                      <Text size="xs">{x}</Text>
+                    </ListItem>
+                  ))}
+                </List>
+              </Collapsible>
+            ) : null}
+            <WorthLink page={page} period={spend.period} anchor={spend.worth[i]?.anchor ?? ''} />
+          </Box>
+        ))}
+        {text.not_evaluated.length ? (
+          <Stack gap="xs">
+            <Text size="xs" weight="medium">
+              {t.notChecked}
+            </Text>
+            {text.not_evaluated.map((x) => (
+              <Text size="xs" muted>
+                {x}
+              </Text>
+            ))}
+          </Stack>
+        ) : null}
+      </Stack>
+    </Stack>
+  )
+}
+
+/** "View in statement" on a worth-a-look card: that card in the served statement. Only a web
+ *  address can be opened from Orca; without one the tab's statement action says where to look. */
+function WorthLink({ page, period, anchor }: { page: FullPage | undefined; period: string | null; anchor: string }) {
+  const l = read(lang)
+  const t = UI[l]
+  const url = worthLink(page, l, period, anchor)
+  if (!url) return null
+  return (
+    <Row>
+      <Button icon="open-external" variant="ghost" size="sm" tooltip={t.worthViewHint} onPress={() => shell.openExternal(url)}>
+        {t.worthView}
+      </Button>
+    </Row>
+  )
+}
+
+/** The spend tab. Pending, error and "no spend" are said as states, never as final numbers. */
+export function SpendView() {
+  const l = read(lang)
+  const t = UI[l]
+  const r = read(spendResult)
+  if (!r) {
+    return (
+      <Stack gap="md">
+        <Row gap="sm" align="center">
+          <Spinner label={t.spendLoading} labelHidden />
+          <Text weight="medium">{t.spendLoading}</Text>
+        </Row>
+        <Text size="sm" muted>
+          {t.spendLoadingHint}
+        </Text>
+      </Stack>
+    )
+  }
+  if (!r.ok) {
+    return (
+      <Stack gap="md">
+        <Callout tone="danger" title={t.spendErrorTitle} icon="error">
+          <Stack gap="sm">
+            <Text size="sm">{errorHint(r.error, l, true)}</Text>
+            <Row>
+              <Button icon="refresh" size="sm" onPress={() => loadSpend(true)} disabled={read(spendBusy)}>
+                {t.retry}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+        <Box background="muted" radius="sm" padding="sm" direction="column" gap="xs">
+          <Text size="xs" muted weight="medium">
+            {t.details}
+          </Text>
+          <Text size="xs">{r.error}</Text>
+        </Box>
+      </Stack>
+    )
+  }
+  const demo = r.demo ? <DemoLine /> : null
+  if (!r.spend) {
+    return (
+      <Stack gap="md">
+        <Callout tone="neutral" title={t.spendMissingTitle} icon="info">
+          <Text size="sm">{t.spendMissing}</Text>
+        </Callout>
+        <SpendFooter r={r} />
+      </Stack>
+    )
+  }
+  const text = r.spend.text[l]
+  if (r.spend.status !== 'ok') {
+    return (
+      <Stack gap="md">
+        {demo}
+        <Callout tone="warning" title={t.spendStateTitle} icon="warning">
+          <Stack gap="sm">
+            <Text size="sm">{text.state}</Text>
+            <Row>
+              <Button icon="refresh" size="sm" onPress={() => loadSpend(true)} disabled={read(spendBusy)}>
+                {t.retry}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+        <StatementAction page={r.page} label={text.open_statement || t.statementFallback} />
+        <SpendFooter r={r} />
+      </Stack>
+    )
+  }
+  const pending = r.spend.pending.total > 0
+  return (
+    <Stack gap="md">
+      {demo}
+      {pending ? (
+        <Callout tone="warning" title={t.spendPendingTitle} icon="warning">
+          <Stack gap="sm">
+            <Text size="sm">{text.collecting}</Text>
+            <Row>
+              <Button icon="refresh" size="sm" onPress={() => loadSpend(true)} disabled={read(spendBusy)}>
+                {t.retry}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
+      <SpendNumbers spend={r.spend} pending={pending} page={r.page} />
+      <SpendFooter r={r} />
+    </Stack>
+  )
+}
+
+function InboxView() {
   const l = read(lang)
   const t = UI[l]
   const r = read(result)

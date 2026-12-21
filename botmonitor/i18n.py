@@ -99,6 +99,9 @@ STRINGS = {
         "panel_spin_h": "Spin check",
         "panel_dir_h": "Direction",
         "panel_hist_h": "Last {days} days",
+        "panel_spend_h": "Spend and output ({days} days)",
+        "panel_spend_off": "Spend is not shown in the inbox. What {bot} spent and delivered this week is in the spend statement.",
+        "panel_spend_bot": "See {bot} in the statement",
         "panel_stale": "Orca could not be read just now, so this may be out of date.",
         "spin_ok_plain": "Not spinning: no rule matches.",
         "spin_ok_why": "Not spinning: {why}.",
@@ -288,6 +291,9 @@ STRINGS = {
         "panel_spin_h": "空轉檢查",
         "panel_dir_h": "方向",
         "panel_hist_h": "最近 {days} 天",
+        "panel_spend_h": "花費與產出（{days} 天）",
+        "panel_spend_off": "收件匣不顯示花費。{bot} 這週花了多少、交出什麼，在週報裡。",
+        "panel_spend_bot": "在週報看 {bot}",
         "panel_stale": "剛才讀不到 Orca，這裡的內容可能已經過時。",
         "spin_ok_plain": "沒有空轉：沒有符合任何一條規則。",
         "spin_ok_why": "沒有空轉：{why}。",
@@ -729,7 +735,7 @@ SPEND_STRINGS = {
         "no_spend": "—",
         "foot": "活動量（token、分身、commit）永遠不算產出。",
         "collecting_tag": "數字還在補齊",
-        "head_unpriced": "＋{tokens} token 未定價",
+        "head_unpriced": "+ {tokens} token 未定價",
         "delivered_parts": "交付 {n} 件 = {parts}",
         "part_plus": " + ",
         "part_merged": "{n} 件已 merge",
@@ -738,7 +744,7 @@ SPEND_STRINGS = {
         "delivered_basis": "依 Orca 最後的狀態",
         "prices_cover_none": "價格表上沒有這段期間用到的任何 model，所以只顯示 token，不顯示金額。把這些 model 加進價格表就會顯示金額。",
         "unpriced_only": "未定價（{tokens} token）",
-        "unpriced_plus": "{money} ＋ {tokens} token 未定價",
+        "unpriced_plus": "{money} + {tokens} token 未定價",
         "kpi_per_delivery_note": "標題的總花費 ÷ 交付件數",
         "kpi_unpriced_left_out": "（未定價的 token 不算進去）",
         "kpi_waste": "值得看的花費",
@@ -764,6 +770,45 @@ SPEND_STRINGS = {
         "tokens_k": "{n}k", "tokens_m": "{n}M",
     },
 }
+# The bot panel's "spend and output" section in the inbox and the plugin's spend tab (M-4), on top of
+# SPEND_STRINGS (``panel_strings``). Kept apart so SPEND_STRINGS stays the statement page's own words.
+SPEND_PANEL_STRINGS = {
+    "en": {
+        "panel_open_statement": "Full spend statement",
+        "panel_spent": "Spend",
+        "panel_out": "Delivered",
+        "panel_flags": "Worth a look",
+        "panel_flags_n": "Worth a look ({n})",
+        "panel_waiting": "Spend is still being read. Check again in a minute.",
+        "panel_flags_none": "Nothing worth a look for this bot",
+        "panel_flags_none_unchecked": "Nothing found for this bot, but some checks could not run (below)",
+        "panel_ne_h": "Not checked this time",
+        "panel_open_card": "See it in the statement",
+        "panel_open_card_aria": "“{label}” in the spend statement",
+        "panel_no_bot": "No spend tied to this bot",
+        "panel_estimate": "An estimate at API prices, not a bill",
+        "panel_tokens_only": "No price table: tokens, not money",
+        "panel_prices_cover_none": "The price table lists none of the models used: tokens, not money",
+    },
+    "zh-TW": {
+        "panel_open_statement": "完整週報",
+        "panel_spent": "花費",
+        "panel_out": "交付",
+        "panel_flags": "值得看",
+        "panel_flags_n": "值得看（{n}）",
+        "panel_waiting": "花費還在讀取中，過一分鐘再看。",
+        "panel_flags_none": "這個 bot 沒有值得看的事",
+        "panel_flags_none_unchecked": "這個 bot 沒找到值得看的事，但有些檢查沒辦法執行（見下方）",
+        "panel_ne_h": "這次沒有檢查",
+        "panel_open_card": "在週報看這件",
+        "panel_open_card_aria": "週報裡的「{label}」",
+        "panel_no_bot": "沒有對到這個 bot 的花費",
+        "panel_estimate": "以 API 價格估算，不是帳單",
+        "panel_tokens_only": "沒有價格表：只顯示 token，不顯示金額",
+        "panel_prices_cover_none": "價格表上沒有用到的任何 model：只顯示 token，不顯示金額",
+    },
+}
+
 # Labels the owner may reword in the config (``spend_wording``): {label: {language: text}}.
 SPEND_WORDING_KEYS = ("busy_no_progress", "done_without_evidence", "cost_no_delivery", "overlap", "no_work")
 
@@ -924,10 +969,22 @@ def spend_strings(lang, wording=None):
 
     ``wording`` is the config's ``spend_wording``: {label: {language: text}} for the five label
     names in SPEND_WORDING_KEYS. Anything else in it, or a value that is not plain text, is ignored."""
+    return _spend_table(lang, wording, (SPEND_STRINGS,))
+
+
+def panel_strings(lang, wording=None):
+    """``spend_strings`` plus SPEND_PANEL_STRINGS: the words of the bot panel's spend section and of
+    the ``spend`` block of ``monitor.py --json --spend``."""
+    return _spend_table(lang, wording, (SPEND_STRINGS, SPEND_PANEL_STRINGS))
+
+
+def _spend_table(lang, wording, tables):
     base = DEFAULT_LANGUAGE if lang == PSEUDO else lang
     if base not in SPEND_STRINGS:
         raise ValueError(f"unknown language {lang!r}")
-    table = dict(SPEND_STRINGS[base])
+    table = {}
+    for source in tables:
+        table.update(source[base])
     if isinstance(wording, dict):
         for label in SPEND_WORDING_KEYS:
             mine = wording.get(label)

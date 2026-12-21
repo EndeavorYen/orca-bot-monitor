@@ -11,6 +11,8 @@ out/index.<other>.html, linked by the switch at the top of the page).
     python3 monitor.py --redact             # hide titles and notes for sharing
     python3 monitor.py --serve              # live page on http://127.0.0.1:8765/
     python3 monitor.py --spend              # also write the spend statement (spend.html)
+    python3 monitor.py --json               # the inbox as JSON (the Orca plugin reads this)
+    python3 monitor.py --json --spend       # ... plus the statement's headline, key numbers, worth a look
 """
 import argparse
 import copy
@@ -89,6 +91,7 @@ def build_statement(args):
         cfg = load_config(args.config, warn=warn_once) if args.config else copy.deepcopy(DEFAULTS)
         snap = load_demo(args.fixture) if args.fixture else load_demo()
         pm = statement.build_demo(snap, redact=args.redact, title=snap.get("title") or cfg.get("title"))
+        view = None
     else:
         cfg = load_config(args.config, warn=warn_once)
         snap = collect(cfg, spend=True)
@@ -99,7 +102,7 @@ def build_statement(args):
                                  redact=args.redact, spin=spend.spin_windows(view, snap),
                                  spin_gaps=spend.spin_gaps(view, snap))
         pm = statement.page_model(snap, model, usage_model, redact=args.redact, title=cfg.get("title"))
-    return {"page": pm, "configured": configured_language(args, cfg), "wording": cfg.get("spend_wording")}
+    return {"page": pm, "configured": configured_language(args, cfg), "wording": cfg.get("spend_wording"), "view": view}
 
 
 STATEMENT_REFRESH = 15   # --serve: while the statement is still collecting, the page asks again this often
@@ -129,13 +132,15 @@ def static_names(out, lang):
     return {lang: os.path.basename(out), other: f"{stem}.{other}{ext or '.html'}"}
 
 
-def render_for(built, lang, demo=False, live=None, names=None):
-    """One page of a ``build_model`` result. ``names`` (static mode) or ``live`` decides the switch links."""
+def render_for(built, lang, demo=False, live=None, names=None, spend=None):
+    """One page of a ``build_model`` result. ``names`` (static mode) or ``live`` decides the switch links.
+    ``spend``: a ``build_statement`` result from the same run; the bot panels then show its numbers."""
     if live:
         links = {code: f"/{code}/" for code in LANGUAGES if code != lang}
     else:
         links = {code: name for code, name in (names or {}).items() if code != lang}
-    return render_page(built["model"], refresh=built["refresh"], demo=demo, live=live, lang=lang, links=links)
+    return render_page(built["model"], refresh=built["refresh"], demo=demo, live=live, lang=lang, links=links,
+                       spend=spend)
 
 
 def default_language(built):
@@ -150,20 +155,22 @@ def build(args, live=None):
     return built["model"], render_for(built, lang, demo=args.demo, live=live, names=names)
 
 
-def static_pages(args):
-    """(model, [(path, page), ...]): the default language at ``--out``, the other language beside it."""
+def static_pages(args, spend=None):
+    """(model, [(path, page), ...]): the default language at ``--out``, the other language beside it.
+    ``spend``: the statement built in the same run (``--spend``), for the bot panels."""
     built = build_model(args)
     lang = default_language(built)
     names = static_names(args.out, lang)
     folder = os.path.dirname(os.path.abspath(args.out))
-    pages = [(args.out if code == lang else os.path.join(folder, name), render_for(built, code, demo=args.demo, names=names))
+    pages = [(args.out if code == lang else os.path.join(folder, name),
+              render_for(built, code, demo=args.demo, names=names, spend=spend))
              for code, name in names.items()]
     return built["model"], pages
 
 
-def statement_pages(args):
+def statement_pages(args, built=None):
     """[(path, page)]: the statement beside ``--out``, one file per language the inbox is written in."""
-    built = build_statement(args)
+    built = built or build_statement(args)
     lang = built["configured"] or DEFAULT_LANGUAGE
     names = static_names(args.out, lang)
     folder = os.path.dirname(os.path.abspath(args.out))
@@ -208,11 +215,22 @@ def run_server(args):
                              statement=statement_view)
 
 
+def json_payload(args):
+    """``--json``: {"ok", "inbox"}. With ``--spend`` (opt-in) also "spend", the statement's first three
+    sections (``statement.json_view``); the inbox then comes from the statement's read (one read, not
+    two). Without ``--spend`` nothing spend-only is read: the same Orca calls as before M-4."""
+    if not args.spend:
+        return {"ok": True, "inbox": inbox_view(build_model(args)["model"])}
+    built = build_statement(args)
+    view = built["view"] if built["view"] is not None else build_model(args)["model"]
+    return {"ok": True, "inbox": inbox_view(view), "spend": statement.json_view(built["page"], built.get("wording"))}
+
+
 def print_json(args):
     """``--json``: the inbox as JSON on stdout (UTF-8, whatever the console code page). Errors stay JSON too."""
     out = getattr(sys.stdout, "buffer", None)
     try:
-        payload = {"ok": True, "inbox": inbox_view(build_model(args)["model"])}
+        payload = json_payload(args)
         code = 0
     except (OrcaError, FileNotFoundError) as exc:
         payload, code = {"ok": False, "error": str(exc)}, 2
@@ -255,7 +273,8 @@ def main(argv=None):
     ap.add_argument("--dump-snapshot", metavar="PATH", help="also write the raw snapshot JSON (keep it out of git)")
     ap.add_argument("--spend", action="store_true",
                     help="also write the spend statement (spend.html, spend.zh-TW.html) beside --out; "
-                         "it reads more than the inbox (closed tasks for 30 days, token logs)")
+                         "it reads more than the inbox (closed tasks for 30 days, token logs). "
+                         "With --json: add the statement's headline, key numbers and worth-a-look as \"spend\"")
     ap.add_argument("--json", action="store_true",
                     help="print the inbox (answer and cards, every language) as JSON on stdout; write no page")
     live = ap.add_argument_group("live mode")
@@ -274,8 +293,15 @@ def main(argv=None):
         return run_server(args)
     if args.json:
         return print_json(args)
+    # --spend: the statement is built first, so the inbox's bot panels can show its numbers too.
+    spend_built, spend_error = None, None
+    if args.spend:
+        try:
+            spend_built = build_statement(args)
+        except (OrcaError, FileNotFoundError) as exc:
+            spend_error = exc
     try:
-        model, pages = static_pages(args)
+        model, pages = static_pages(args, spend=spend_built)
     except (OrcaError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -284,7 +310,9 @@ def main(argv=None):
         write_atomic(path, page)
     if args.spend:
         try:
-            for path, page in statement_pages(args):
+            if spend_error is not None:
+                raise spend_error
+            for path, page in statement_pages(args, spend_built):
                 write_atomic(path, page)
                 print(f"{path}: spend statement")
         except (OrcaError, FileNotFoundError) as exc:

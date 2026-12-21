@@ -146,6 +146,17 @@ main{padding:4px 16px 40px;max-width:792px;margin:0 auto}
 .spinbox b{color:var(--spin)}
 .spinbox small{color:var(--muted)}
 .botpanel .empty{margin:0}
+.bp-spend dd small{display:block;color:var(--muted);font-size:12px}
+.bp-spend p{margin:0 0 8px;overflow-wrap:anywhere}
+.bp-spend .bp-spend-off,.bp-spend .bp-none{color:var(--muted)}
+.bp-spend-tag,.bp-spend-state{padding:6px 10px;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);border:1px solid var(--warn-line);font-size:13px;font-weight:600}
+.bp-flags,.bp-ne{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.bp-flags li,.bp-ne li{overflow-wrap:anywhere}
+.bp-card{display:inline-block;padding:4px 0;color:var(--accent);font-weight:600}
+.bp-ne-h{margin:12px 0 6px;color:var(--muted);font-size:13px}
+.bp-ne{font-size:13px}
+.bp-spend-more{margin:12px 0 0}
+.bp-spend a.linkbtn{display:inline-flex;align-items:center;white-space:normal;text-decoration:none}
 .hist{padding:0}
 .rows.hist li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:baseline}
 .oc{font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}

@@ -210,14 +210,35 @@ def _read_cache(path):
 
 
 def _save_cache(path, cache):
+    """Write the whole cache to a temp file of this process and thread, then rename it over the cache.
+
+    Two processes (the Orca plugin runs the inbox and the spend tab side by side) or two threads of one
+    (--serve: the inbox and the statement) may save at once: each rename is atomic, so a reader sees one
+    whole file or the other, never a mix of two half-written ones. A rename refused because another
+    process holds the file (Windows) is tried again briefly; the temp file never stays behind."""
     if not path:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    # Two builds may save at once, also two threads of one process (--serve: the inbox and the statement).
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(cache, fh, ensure_ascii=False)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        for attempt in range(REPLACE_TRIES):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == REPLACE_TRIES - 1:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+REPLACE_TRIES = 5
 
 
 # Bump when compact_event keeps more: an entry cached before has to be read again.

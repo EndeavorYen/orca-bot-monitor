@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { FullPage, Inbox, InboxResult, Lang } from './protocol'
+import type { FullPage, Inbox, InboxResult, Lang, Spend, SpendResult } from './protocol'
 import { clip, errorHint, fill, langFor, shortWait, UI, webLink } from './text'
 
 /** A panel read within this many ms reuses the last answer (monitor.py --serve uses 30 s). */
@@ -14,6 +14,11 @@ export const TTL_MS = 30_000
 /** Real mode makes several `orca bot` calls; give it time, but never hang forever. */
 export const RUN_TIMEOUT_MS = 90_000
 export const MAX_OUTPUT = 8 * 1024 * 1024
+/** The spend tab reads more than the inbox (30 days of closed tasks, token logs): its own, longer
+ *  timeout, and a longer reuse, so reopening the tab does not read again at once. */
+/** Under the panel's longest request wait (120 s), so the panel always hears the answer. */
+export const SPEND_TIMEOUT_MS = 115_000
+export const SPEND_TTL_MS = 120_000
 const STATUS_ID = 'count'
 const LANGS: Lang[] = ['en', 'zh-TW']
 const LISTS = ['attention', 'done_today', 'team'] as const
@@ -186,21 +191,36 @@ export interface RunOptions {
   maxBuffer?: number
 }
 
-/** Runs monitor.py once. Always resolves, whatever Python, Node or the settings do. */
-export function runMonitor(python: unknown, dir: unknown, demo: boolean, opts: RunOptions = {}): Promise<InboxResult> {
-  const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS
-  const fail = (error: string): Promise<InboxResult> => Promise.resolve({ ok: false, error, fetchedAt: Date.now() })
+type Failure = { ok: false; error: string; fetchedAt: number }
+type Interpret<R> = (
+  stdout: unknown,
+  stderr: unknown,
+  err: (Error & { code?: unknown }) | null,
+  how: { timedOut: boolean; demo: boolean; timeoutMs: number }
+) => R
+
+/** Runs monitor.py once with `extra` arguments. Always resolves, whatever Python, Node or the settings do. */
+function spawnMonitor<R>(
+  python: unknown,
+  dir: unknown,
+  demo: boolean,
+  extra: string[],
+  read: Interpret<R | Failure>,
+  timeoutMs: number,
+  maxBuffer: number
+): Promise<R | Failure> {
+  const fail = (error: string): Promise<Failure> => Promise.resolve({ ok: false, error, fetchedAt: Date.now() })
   if (typeof python !== 'string' || !python.trim()) return fail('the Python command setting is empty or not text')
   if (typeof dir !== 'string' || !dir.trim()) return fail('the orca-bot-monitor folder setting is empty or not text')
   // Say plainly when the folder is wrong, instead of Python's "can't open file".
   if (!existsSync(join(dir, 'monitor.py'))) return fail(`monitor.py not found in ${dir}`)
-  const args = ['-X', 'utf8', 'monitor.py', '--json', ...(demo ? ['--demo'] : [])]
+  const args = ['-X', 'utf8', 'monitor.py', '--json', ...extra, ...(demo ? ['--demo'] : [])]
   return new Promise((resolve) => {
     let settled = false
     let timedOut = false
     let child: Child | undefined
     let killer: ReturnType<typeof setTimeout> | undefined
-    const finish = (r: InboxResult) => {
+    const finish = (r: R | Failure) => {
       if (settled) return
       settled = true
       if (killer) clearTimeout(killer)
@@ -211,11 +231,11 @@ export function runMonitor(python: unknown, dir: unknown, demo: boolean, opts: R
       child = execFile(
         python,
         args,
-        { cwd: dir, windowsHide: true, encoding: 'utf8', maxBuffer: opts.maxBuffer ?? MAX_OUTPUT, detached: !WINDOWS },
+        { cwd: dir, windowsHide: true, encoding: 'utf8', maxBuffer, detached: !WINDOWS },
         (err, stdout, stderr) => {
           try {
             if (err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') killTree(child?.pid)
-            finish(interpret(stdout, stderr, err, { timedOut, demo, timeoutMs }))
+            finish(read(stdout, stderr, err, { timedOut, demo, timeoutMs }))
           } catch (e) {
             finish({ ok: false, error: `unexpected output from monitor.py: ${(e as Error).message}`, fetchedAt: Date.now() })
           }
@@ -234,6 +254,115 @@ export function runMonitor(python: unknown, dir: unknown, demo: boolean, opts: R
       killTree(child?.pid)
     }, timeoutMs)
   })
+}
+
+/** Runs `monitor.py --json` once (the inbox). Always resolves. */
+export function runMonitor(python: unknown, dir: unknown, demo: boolean, opts: RunOptions = {}): Promise<InboxResult> {
+  return spawnMonitor<InboxResult>(python, dir, demo, [], interpret, opts.timeoutMs ?? RUN_TIMEOUT_MS, opts.maxBuffer ?? MAX_OUTPUT)
+}
+
+/** Runs `monitor.py --json --spend` once (the spend tab), with its own timeout. Always resolves. */
+export function runSpend(python: unknown, dir: unknown, demo: boolean, opts: RunOptions = {}): Promise<SpendResult> {
+  return spawnMonitor<SpendResult>(python, dir, demo, ['--spend'], interpretSpend, opts.timeoutMs ?? SPEND_TIMEOUT_MS, opts.maxBuffer ?? MAX_OUTPUT)
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string'
+const allText = (v: unknown): boolean => isArray(v) && v.every(isText)
+
+/** Why `spend` is not what this plugin can draw, or null when it is. */
+export function checkSpend(spend: unknown): string | null {
+  if (!isObject(spend)) return 'spend is not an object'
+  if (spend.schema !== 1) return `spend schema ${String(spend.schema)}`
+  if (!isText(spend.status)) return 'spend has no status'
+  const p = spend.pending
+  if (!isObject(p) || typeof p.total !== 'number') return 'spend has no pending count'
+  if (!isArray(spend.kpis) || !spend.kpis.every(isObject)) return 'spend kpis is not a list of objects'
+  if (!isArray(spend.worth) || !spend.worth.every(isObject)) return 'spend worth is not a list of objects'
+  if (!isObject(spend.text)) return 'spend has no text'
+  for (const l of LANGS) {
+    const t = spend.text[l]
+    if (!isObject(t)) return `no ${l} spend text`
+    for (const k of ['title', 'state', 'collecting', 'headline', 'unpriced', 'parts', 'range', 'worth_head', 'worth_sub', 'open_statement']) {
+      if (!isText(t[k])) return `${l} spend ${k} is not text`
+    }
+    if (!allText(t.warnings) || !allText(t.not_evaluated)) return `${l} spend notes are not text`
+    if (!isArray(t.kpis) || t.kpis.length !== spend.kpis.length) return `${l} spend kpis do not match`
+    if (!t.kpis.every((k) => isObject(k) && isText(k.label) && isText(k.value) && isText(k.note))) return `a ${l} kpi is not text`
+    if (!isArray(t.worth) || t.worth.length !== spend.worth.length) return `${l} spend worth does not match`
+    if (!t.worth.every((w) => isObject(w) && ['label', 'who', 'amount', 'span', 'work'].every((k) => isText(w[k])) && allText(w.evidence))) {
+      return `a ${l} worth row is not text`
+    }
+  }
+  return null
+}
+
+/** Spend text stays readable in a sidebar: long lines are cut, lists are capped. */
+export function tidySpend(spend: Spend): Spend {
+  const MAX_ROWS = 30
+  const out: Spend = { ...spend, kpis: spend.kpis.slice(0, 8), worth: spend.worth.slice(0, MAX_ROWS).map((w) => ({ ...w, bots: (w.bots ?? []).map((b) => clip(b, 80)) })), text: { ...spend.text } }
+  for (const l of LANGS) {
+    const t = spend.text[l]
+    out.text[l] = {
+      ...t,
+      title: clip(t.title, 80),
+      period: clip(t.period, 40),
+      state: clip(t.state, 300),
+      collecting: clip(t.collecting, 300),
+      headline: clip(t.headline, 160),
+      unpriced: clip(t.unpriced, 120),
+      parts: clip(t.parts, 300),
+      range: clip(t.range, 300),
+      warnings: t.warnings.slice(0, 6).map((w) => clip(w, 300)),
+      kpis: t.kpis.slice(0, 8).map((k) => ({ label: clip(k.label, 80), value: clip(k.value, 80), note: clip(k.note, 300) })),
+      worth_head: clip(t.worth_head, 160),
+      worth_sub: clip(t.worth_sub, 300),
+      worth: t.worth.slice(0, MAX_ROWS).map((w) => ({
+        label: clip(w.label, 80),
+        who: clip(w.who, 160),
+        amount: clip(w.amount, 80),
+        span: clip(w.span, 40),
+        work: clip(w.work, 160),
+        evidence: w.evidence.slice(0, 8).map((x) => clip(x, 300))
+      })),
+      not_evaluated: t.not_evaluated.slice(0, 10).map((x) => clip(x, 300)),
+      open_statement: clip(t.open_statement, 80)
+    }
+  }
+  return out
+}
+
+/** An older monitor.py that does not know `--spend` at all (argparse refuses it). */
+const NO_SPEND_FLAG = /unrecognized arguments:.*--spend/
+
+/** What one finished `--json --spend` run means. A monitor.py without a spend block is not an
+ *  error: the tab says so. Never throws. */
+export function interpretSpend(
+  stdout: unknown,
+  stderr: unknown,
+  err: (Error & { code?: unknown }) | null,
+  how: { timedOut: boolean; demo: boolean; timeoutMs: number }
+): SpendResult {
+  const fetchedAt = Date.now()
+  const page: FullPage = { kind: 'none' }
+  if (!how.timedOut && typeof stderr === 'string' && NO_SPEND_FLAG.test(stderr)) {
+    return { ok: true, spend: null, fetchedAt, demo: how.demo, page }
+  }
+  const out = typeof stdout === 'string' ? stdout : ''
+  let parsed: unknown
+  try {
+    parsed = out.trim() ? JSON.parse(out) : undefined
+  } catch {
+    parsed = undefined
+  }
+  if (!how.timedOut && isObject(parsed) && parsed.ok === true) {
+    if (parsed.spend === undefined || parsed.spend === null) return { ok: true, spend: null, fetchedAt, demo: how.demo, page }
+    const why = checkSpend(parsed.spend)
+    if (why) return { ok: false, error: clip(`unexpected output from monitor.py: ${why}`, 500), fetchedAt }
+    return { ok: true, spend: tidySpend(parsed.spend as Spend), fetchedAt, demo: how.demo, page }
+  }
+  // Errors read the same way as the inbox's.
+  const r = interpret(stdout, stderr, err, how)
+  return r.ok ? { ok: false, error: 'unexpected output from monitor.py: no spend', fetchedAt } : r
 }
 
 export function pickLang(setting: unknown, fallback: Lang): Lang {
@@ -351,6 +480,35 @@ export default function activate(orca: OrcaWorkerApi): void {
     return read(Boolean(force))
   })
   orca.panels.handle('inbox.mode', async () => ({ demo: (await setting<unknown>('demo', false)) === true }))
+
+  // The spend tab: only when a panel asks (the tab is opened or refreshed). It never touches the
+  // status bar, which shows no money.
+  let lastSpend: SpendResult | undefined
+  let spendInflight: Promise<SpendResult> | undefined
+  orca.panels.handle('spend.get', async (input) => {
+    const force = Boolean(input?.force)
+    if (!force && lastSpend && Date.now() - lastSpend.fetchedAt < SPEND_TTL_MS) return lastSpend
+    if (spendInflight) return spendInflight
+    spendInflight = (async () => {
+      let result: SpendResult
+      try {
+        const python = await setting<unknown>('python', 'python')
+        const dir = await setting<unknown>('monitorDir', defaultMonitorDir())
+        const demo = (await setting<unknown>('demo', false)) === true
+        result = { ...(await runSpend(python, dir, demo)), page: parsePage(await setting('fullPage', '')) }
+      } catch (e) {
+        result = { ok: false, error: clip(`unexpected: ${(e as Error).message}`, 500), fetchedAt: Date.now() }
+      }
+      if (!result.ok) orca.log(`monitor.py --spend failed: ${result.error}`)
+      lastSpend = result
+      return result
+    })()
+    try {
+      return await spendInflight
+    } finally {
+      spendInflight = undefined
+    }
+  })
   orca.commands.register('refresh', async () => {
     const r = await read(true)
     return r.ok ? r.inbox.text[pickLang(await setting('language', 'auto'), orcaLang)].answer : r.error
@@ -358,7 +516,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.settings.onDidChange(({ key }) => {
     if (key === 'language') void showStatus()
     else if (key === 'refreshSeconds') void schedule()
-    else if (['python', 'monitorDir', 'demo', 'fullPage'].includes(key)) void read(true).catch(() => undefined)
+    else if (['python', 'monitorDir', 'demo', 'fullPage'].includes(key)) {
+      lastSpend = undefined
+      void read(true).catch(() => undefined)
+    }
   })
 
   void read(false).catch((e: Error) => orca.log(`first read: ${e.message}`))

@@ -98,8 +98,81 @@ export type InboxResult =
   | { ok: true; inbox: Inbox; fetchedAt: number; demo: boolean; page: FullPage }
   | { ok: false; error: string; fetchedAt: number; page?: FullPage }
 
+/** The `spend` block of `monitor.py --json --spend` (botmonitor/statement.py json_view): the spend
+ *  statement's headline, key numbers and things worth a look. Neutral lists line up index for index
+ *  with the lists of the same name under `text[lang]`. `status` other than "ok", or `pending.total`
+ *  above 0, means the numbers are not final (or there are none). */
+export interface SpendPending {
+  closers: number
+  lookups: number
+  logs: number
+  total: number
+}
+export interface SpendKpi {
+  key: string
+  state: 'evaluated' | 'partial' | 'not_evaluated'
+}
+export interface SpendWorth {
+  label: string
+  bots: string[]
+  days30: boolean
+  /** The card's id in the statement page (`#look-7-1`). */
+  anchor: string
+}
+export interface SpendKpiText {
+  label: string
+  value: string
+  note: string
+}
+export interface SpendWorthText {
+  label: string
+  who: string
+  amount: string
+  span: string
+  work: string
+  evidence: string[]
+}
+export interface SpendText {
+  title: string
+  period: string
+  /** Why there are no numbers (status other than "ok"); empty otherwise. */
+  state: string
+  /** What is still being read; empty when nothing is. */
+  collecting: string
+  headline: string
+  unpriced: string
+  parts: string
+  range: string
+  warnings: string[]
+  kpis: SpendKpiText[]
+  worth_head: string
+  worth_sub: string
+  worth: SpendWorthText[]
+  not_evaluated: string[]
+  open_statement: string
+}
+export interface Spend {
+  schema: number
+  status: string
+  pending: SpendPending
+  period: string | null
+  days: number | null
+  redacted: boolean
+  priced: boolean | null
+  kpis: SpendKpi[]
+  worth: SpendWorth[]
+  text: Record<Lang, SpendText>
+}
+
+/** `spend: null`: the monitor.py in use has no spend block (older than M-4). */
+export type SpendResult =
+  | { ok: true; spend: Spend | null; fetchedAt: number; demo: boolean; page: FullPage }
+  | { ok: false; error: string; fetchedAt: number; page?: FullPage }
+
 declare module 'orca' {
   interface PluginRequests {
+    /** The spend tab: `monitor.py --json --spend`, run only when asked (the tab opens or refreshes). */
+    'spend.get': { input: { force?: boolean }; output: SpendResult }
     /** The inbox, from the worker's cache when it is younger than the TTL; `force` reads again. */
     'inbox.get': { input: { force?: boolean; lang?: Lang }; output: InboxResult }
     /** Quick: whether the next read uses demo data (the loading state words itself by it). */
