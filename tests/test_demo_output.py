@@ -153,7 +153,7 @@ class DemoOutputTests(unittest.TestCase):
         text = "\n".join(collector.chunks)
         for word in ("worker", "dispatch", "precheck", "item", "動靜", "放著沒動", "等太久", "排程失敗"):
             self.assertNotIn(word, text, word)
-        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解除卡住", "回答", "時間軸"):
+        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催 Rigel：複製指令", "解除卡住：複製給 Lyra 的指令", "複製「打開對話」指令", "時間軸"):
             self.assertIn(phrase, text, phrase)
         # "空轉" is the owner's own word for spinning idle. It belongs in the spinning section, the sentence under the
         # answer, the flag on a team button and the bot panels, and nowhere else (not in the cards, the lists, the

@@ -343,6 +343,7 @@ def _analyze_bot(bot, items, snap, ctx):
                 "idle_hours": round(idle_h, 1), "uid": item.get("uid"),
                 "number": None if red.enabled else item.get("number"),
                 "chat": None if red.enabled else _chat_id(item),
+                "bot_id": None if red.enabled else bot.get("id"),
                 "link": item_link(item, red)}
         row = {**base, "blocker": blocker, "blocker_bot": blocker_bot, "bot": bot["name"],
                "wait_since": wait.get("at") or act, "note": red.note(wait_text), "live": len(live)}
@@ -497,6 +498,7 @@ def _mutual_waits(bots, snap, all_items, ctx):
                                  "note": row["note"],
                                  "idle_hours": row["idle_hours"], "kind": "mutual_wait", "target": target,
                                  "number": row["number"], "link": row["link"], "chat": row.get("chat"),
+                                 "bot_id": row.get("bot_id"),
                                  "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})
             pairs.setdefault((a["name"], target), []).append(
                 {"ref": row["ref"], "title": row["title"], "wait_days": round((now - row["wait_since"]) / DAY_MS, 1)})

@@ -16,7 +16,7 @@ export const demoInbox: Inbox = {
       "since": 1772632800000,
       "link": null,
       "action": "copy_message",
-      "command": "orca orchestration send --to bot:Rigel --item 153 --type question --subject \"About task 153\" --body <your message>"
+      "command": "orca orchestration send --to bot:Rigel --item 153 --type question --subject \"Status check: task 153\" --body <your message>"
     },
     {
       "kind": "mutual_wait",
@@ -26,7 +26,7 @@ export const demoInbox: Inbox = {
       "since": 1773004320000,
       "link": null,
       "action": "copy_message",
-      "command": "orca orchestration send --to bot:Lyra --item 154 --type question --subject \"About task 154\" --body <your message>"
+      "command": "orca orchestration send --to bot:Lyra --item 154 --type question --subject \"Unblock: task 154 is waiting on Nova\" --body <your message>"
     },
     {
       "kind": "needs_you",
@@ -155,8 +155,8 @@ export const demoInbox: Inbox = {
           "title": "Switch image CDN",
           "reason": "You decided 6.0 days ago; no progress for 6.0 days since",
           "verb": "Nudge",
-          "action_label": "Nudge: copy message command",
-          "action_hint": "It messages Rigel about task 153. Replace <your message> with your text, in quotes. Nothing is sent until you run it."
+          "action_label": "Nudge Rigel: copy command",
+          "action_hint": "Paste it into a terminal, replace <your message> with your text in single quotes (double quotes in cmd.exe), then press Enter to send it to Rigel, who owns task 153. Left as it is, the command errors on purpose and sends nothing."
         },
         {
           "kind_label": "Waiting on each other",
@@ -165,8 +165,8 @@ export const demoInbox: Inbox = {
           "title": "Publish release notes",
           "reason": "Waiting on Nova for 1.7 days, but Nova has no matching task",
           "verb": "Unblock",
-          "action_label": "Unblock: copy message command",
-          "action_hint": "It messages Lyra about task 154. Replace <your message> with your text, in quotes. Nothing is sent until you run it."
+          "action_label": "Unblock: copy command for Lyra",
+          "action_hint": "This goes to Lyra, the bot that is waiting and owns task 154. Paste it into a terminal, replace <your message> with your text in single quotes (double quotes in cmd.exe), then press Enter. Left as it is, the command errors on purpose and sends nothing."
         },
         {
           "kind_label": "Question for you",
@@ -175,8 +175,8 @@ export const demoInbox: Inbox = {
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
           "verb": "Open chat",
-          "action_label": "Open chat: copy open command",
-          "action_hint": "It opens the chat that owns task 127 in Orca and moves Orca to it. It does not answer: write your answer there."
+          "action_label": "Copy \"open chat\" command",
+          "action_hint": "Paste it into a terminal and press Enter: Orca switches to the chat that owns task 127. Write your answer there; this command does not answer."
         }
       ],
       "sections": {
@@ -304,8 +304,8 @@ export const demoInbox: Inbox = {
           "title": "Switch image CDN",
           "reason": "你 6.0 天前拍板，之後 6.0 天 沒有新進展",
           "verb": "催一下",
-          "action_label": "催一下：複製訊息指令",
-          "action_hint": "它會傳訊息給 Rigel，內容關於工作 153。請把 <your message> 換成你要說的話（加引號）；你執行之前不會送出任何東西。"
+          "action_label": "催 Rigel：複製指令",
+          "action_hint": "貼到終端機，把 <your message> 換成你要說的話（bash、PowerShell 用單引號，cmd.exe 用雙引號），按 Enter 才會傳給負責工作 153 的 Rigel。沒換的話指令會故意出錯，不會送出任何東西。"
         },
         {
           "kind_label": "互等、對方沒接",
@@ -314,8 +314,8 @@ export const demoInbox: Inbox = {
           "title": "Publish release notes",
           "reason": "在等 Nova 已 1.7 天，但 Nova 沒有對應的工作",
           "verb": "解除卡住",
-          "action_label": "解除卡住：複製訊息指令",
-          "action_hint": "它會傳訊息給 Lyra，內容關於工作 154。請把 <your message> 換成你要說的話（加引號）；你執行之前不會送出任何東西。"
+          "action_label": "解除卡住：複製給 Lyra 的指令",
+          "action_hint": "訊息會傳給正在等的 Lyra，它負責工作 154。貼到終端機，把 <your message> 換成你要說的話（bash、PowerShell 用單引號，cmd.exe 用雙引號），按 Enter。沒換的話指令會故意出錯，不會送出任何東西。"
         },
         {
           "kind_label": "有問題等你回答",
@@ -324,8 +324,8 @@ export const demoInbox: Inbox = {
           "title": "Choose cache eviction policy",
           "reason": "Pick LRU or TTL-based eviction for the session cache",
           "verb": "打開對話",
-          "action_label": "打開對話：複製開啟指令",
-          "action_hint": "它會在 Orca 打開負責工作 127的對話並切換過去；它本身不會回答，請在那裡寫下你的答案。"
+          "action_label": "複製「打開對話」指令",
+          "action_hint": "貼到終端機按 Enter，Orca 會切到負責工作 127 的對話。請在那裡寫下答案，這個指令本身不會回答。"
         }
       ],
       "sections": {

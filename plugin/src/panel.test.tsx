@@ -354,7 +354,10 @@ for (const locale of ['en-US', 'zh-TW'] as const) {
         assert.ok(/not answer|不會回答/.test(text.action_hint ?? ''), 'the hint says it answers nothing')
       } else {
         assert.equal(card.action, 'copy_message')
-        assert.match(card.command as string, /^orca orchestration send --to bot:[A-Za-z0-9._-]+ --item \d+ --type question --subject "About task \d+" --body <your message>$/)
+        assert.match(card.command as string, /^orca orchestration send --to bot:[A-Za-z0-9._-]+ --item \d+ --type question --subject "(Status check: task \d+|Unblock: task \d+ is waiting on [A-Za-z0-9._ -]+)" --body <your message>$/)
+        assert.ok(/single quotes|單引號/.test(text.action_hint ?? ''), 'the hint says single quotes')
+        assert.ok(/errors on purpose|故意出錯/.test(text.action_hint ?? ''), 'the hint says the placeholder errors on purpose')
+        assert.ok(!card.command?.includes(text.action_hint ?? '\u0000'))
         assert.ok(LABEL[locale].copy_message.includes(text.verb), text.verb)
         assert.ok(tree.includes(locale === 'zh-TW' ? `${text.verb}：選取這行指令，貼到終端機執行` : `${text.verb}: select this command, then run it in a terminal`), tree)
       }

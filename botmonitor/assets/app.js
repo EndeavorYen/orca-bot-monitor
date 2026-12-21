@@ -115,30 +115,13 @@
       if (done) ok(); else fail(new Error("copy"));
     });
   }
-  // The note after a copy, success or failure alike: a small card of its own that floats just under the card of the
-  // button that was clicked (above it when the window has no room below), left of the button column when there is
-  // room, so the buttons of the cards around it stay reachable. It covers nothing of its own card, pushes nothing,
-  // and keeps the button free to try again. A success lets clicks through; a failure can be selected.
-  function placeNote(note) {
-    var card = note.closest(".act-card");
-    if (!card) return;
-    var c = card.getBoundingClientRect(), btn = card.querySelector(".go");
-    var b = btn ? btn.getBoundingClientRect() : c;
-    var w = note.offsetWidth, h = note.offsetHeight;
-    var below = c.bottom + 4, up = c.top - 4 - h;
-    var top = below + h > window.innerHeight - 8 && up >= 8 ? up : below;
-    note.classList.toggle("up", top === up && up !== below);
-    var left = b.left - 8 - w >= 8 ? b.left - 8 - w : Math.min(b.right - w, window.innerWidth - w - 8);
-    note.style.left = Math.max(8, left) + "px";
-    note.style.top = top + "px";
-  }
+  // The note after a copy, success or failure alike: it sits inside the card of the button that was clicked, under
+  // the button, so it covers no other card. It stays until Esc, the next copy, or a click elsewhere (there is no
+  // timer), so it can be read and its text selected. The card's own button does not move.
   function showNote(note, text, good) {
     note.textContent = text;
     note.classList.toggle("bad", !good);
     note.hidden = false;
-    placeNote(note);
-    clearTimeout(note._t);
-    if (good) note._t = setTimeout(function () { note.hidden = true; }, 6000);
   }
   function copied(btn, good) {
     var card = btn.closest(".act-card");
@@ -146,7 +129,7 @@
     if (note) showNote(note, btn.getAttribute(good ? "data-copied" : "data-copy-failed"), good);
   }
   function hideNotes(except) {
-    each(".act-card .copied:not([hidden])", function (n) { if (n !== except) { clearTimeout(n._t); n.hidden = true; } });
+    each(".act-card .copied:not([hidden])", function (n) { if (n !== except) n.hidden = true; });
   }
   function inNote(node) {
     var el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -156,13 +139,6 @@
     var sel = window.getSelection && window.getSelection();
     return !!(sel && !sel.isCollapsed && (inNote(sel.anchorNode) || inNote(sel.focusNode)));
   }
-  var placing = false;
-  function replaceNotes() {
-    if (placing) return;
-    placing = true;
-    requestAnimationFrame(function () { placing = false; each(".act-card .copied:not([hidden])", placeNote); });
-  }
-  window.addEventListener("resize", replaceNotes);
 
   // Static files: how long ago the page was made, from the time written into it. One rounded unit, the same
   // rule as render.human_span. A page over a day old says so as a warning.
@@ -334,7 +310,7 @@
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     }
   });
-  window.addEventListener("scroll", function () { if (!pinned) tip.hidden = true; replaceNotes(); }, { passive: true });
+  window.addEventListener("scroll", function () { if (!pinned) tip.hidden = true; }, { passive: true });
   // A link to a bot (#bot=Orion) opens its panel when the page loads.
   (function () {
     var name = botFromHash();
@@ -438,7 +414,6 @@
         var note = card && card.querySelector(".copied");
         if (!note) return;
         showNote(note, n.text, !n.bad);
-        if (!n.bad) { clearTimeout(note._t); note._t = setTimeout(function () { note.hidden = true; }, 3000); }
       });
     });
     // The open panel stays open on the new data (if that bot is gone, it closes).

@@ -15,7 +15,7 @@ export interface InboxCard {
    *  `copy_chat` opens the chat that owns the item in Orca (it answers nothing), `copy_message` is a command that
    *  messages the bot (the owner fills in `<your message>`). */
   action?: 'open_link' | 'copy_chat' | 'copy_view' | 'copy_message' | 'none'
-  /** The command to select and run, for `copy_view` and `copy_message`; null otherwise. */
+  /** The command to select and run in a terminal, for `copy_view`, `copy_chat` and `copy_message`; null otherwise. */
   command: string | null
 }
 
@@ -25,7 +25,7 @@ export interface InboxCardText {
   ref: string
   title: string
   reason: string
-  /** The short name of the action: "View item", "Nudge", "Unblock" or "Open link". */
+  /** The short name of the action: "View item", "Open chat", "Nudge", "Unblock" or "Open link". */
   verb: string
   /** The full button wording and what it copies or opens, in this language (newer monitors only). */
   action_label?: string
