@@ -658,6 +658,23 @@ class BrowserTest(unittest.TestCase):
                             box = page.locator(sel).bounding_box()
                             self.assertIsNotNone(box, (sel, lang, w))
                             self.assertLessEqual(box["y"] + box["height"], h, (sel, lang, w))
+                page.close()
+            # Narrow phones: no horizontal scroll, and every card with a copy button stays inside the page.
+            for w in (390, 320):
+                page = browser.new_page(viewport={"width": w, "height": 844})
+                for lang in LANGS:
+                    for period in ("7d", "30d"):
+                        page.goto(base + files[lang] + f"?period={period}")
+                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), w, (lang, w, period))
+                        copies = page.locator(f'.s-period[data-period="{period}"] .s-flag button.copy')
+                        self.assertGreater(copies.count(), 0, (lang, period))
+                        for i in range(copies.count()):
+                            for el in (copies.nth(i), copies.nth(i).locator("xpath=ancestor::li[contains(@class,'s-flag')]")):
+                                box = el.bounding_box()
+                                self.assertLessEqual(box["x"] + box["width"], w, (lang, w, period, i))
+                page.close()
+            for w, h in ((1366, 768), (390, 844)):
+                page = browser.new_page(viewport={"width": w, "height": h})
                 page.goto(base + "spend.html")
                 page.click('#look-7-1 a.linkbtn[href*="#bot="]')
                 page.wait_for_url("**/index.html#bot=Atlas")

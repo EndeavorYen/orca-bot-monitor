@@ -21,6 +21,7 @@
     "spin_window_hours": 24,
     "busy_cost_multiple": 2,
     "busy_cost_amount": null,
+    "busy_tokens": 10000000,
     "busy_dispatches": 3,
     "coverage_min_pct": 80
   },

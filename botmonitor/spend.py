@@ -366,11 +366,19 @@ def _item_commits(c, f, since, until):
     return total, len(paths)
 
 
-def _busy(c, f, spend, median, start, end, days, bot):
-    """§3.5. Returns (label | None, checked entry | None) for one open item with spend in the period."""
+def _busy(c, f, spend, median, start, end, days, bot, on_tokens=False):
+    """§3.5. Returns (label | None, checked entry | None) for one open item with spend in the period.
+
+    ``on_tokens``: (a) is weighed in tokens, because some of the bot's spend in the period (this
+    item's included) has no price; ``median`` is then the bot's median tokens per item. Comparing
+    cost would read unpriced spend as 0 and never flag it while the label says "evaluated"."""
     th, uid = c.th, f["uid"]
-    value = spend["cost"] if c.priced else spend["total_tokens"]
-    amount = _num(th, "busy_cost_amount") if c.priced else None
+    on_tokens = on_tokens or not c.priced
+    value = spend["total_tokens"] if on_tokens else spend["cost"]
+    if not c.priced:
+        amount = None
+    else:
+        amount = _num(th, "busy_tokens") if on_tokens else _num(th, "busy_cost_amount")
     multiple = _num(th, "busy_cost_multiple")
     a_met = value > 0 and (value >= multiple * median or (amount is not None and value >= amount))
     if not a_met:
@@ -406,8 +414,8 @@ def _busy(c, f, spend, median, start, end, days, bot):
     if evs is None:
         return None, _entry("busy_no_progress", "events_unavailable", **base)
     first = counted[0][0]
-    ev_a = {"met": True, "value": round(value, 6) if c.priced else value, "basis": "cost" if c.priced else "tokens",
-            "median_per_item": round(median, 6) if c.priced else median, "multiple": multiple, "amount": amount}
+    ev_a = {"met": True, "value": value if on_tokens else round(value, 6), "basis": "tokens" if on_tokens else "cost",
+            "median_per_item": median if on_tokens else round(median, 6), "multiple": multiple, "amount": amount}
     moved = [e for e in evs if e.get("kind") == "status" and (e.get("at") or 0) >= first]
     ev_c = {"met": not moved, "status_events": len(moved), "since": first}
     times = [_link_time(l, evs) for l in history.evidence_links(f["item"])]
@@ -569,18 +577,25 @@ def _period(c, days):
     # Labels for this period.
     labels, checked = [], []
     spend_of = {uid: a.out(priced) for uid, a in per_item.items()}
-    by_bot_items = {}
+    by_bot_items, by_bot_tokens = {}, {}
+    # Bots with unpriced spend in the period: "busy" weighs them in tokens (see _busy).
+    unpriced_bots = {bid for bid, row in per_bot.items() if priced and row["spend"].unpriced}
     for uid, a in per_item.items():
         f = c.facts.get(uid)
         if f is not None:
             by_bot_items.setdefault(f["bot"], []).append(a.cost if priced else a.total)
+            by_bot_tokens.setdefault(f["bot"], []).append(a.total)
+            if priced and a.unpriced:
+                unpriced_bots.add(f["bot"])
     bots_by_id = {b["id"]: b for b in c.bots}
     for uid, sp in spend_of.items():
         f = c.facts[uid] if uid in c.facts else None
         if f is None or f["status"] in ("done", "canceled") or sp["total_tokens"] == 0:
             continue
-        values = by_bot_items.get(f["bot"]) or [0]
-        label, entry = _busy(c, f, sp, statistics.median(values), start, end, days, bots_by_id.get(f["bot"]) or {})
+        on_tokens = f["bot"] in unpriced_bots
+        values = (by_bot_tokens if on_tokens else by_bot_items).get(f["bot"]) or [0]
+        label, entry = _busy(c, f, sp, statistics.median(values), start, end, days, bots_by_id.get(f["bot"]) or {},
+                             on_tokens=on_tokens)
         if label:
             labels.append(label)
         if entry:

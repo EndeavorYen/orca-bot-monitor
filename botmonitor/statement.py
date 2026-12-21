@@ -450,8 +450,12 @@ def _evidence(entry, pm, t, fmt, clock):
         median = a.get("median_per_item") or 0
         value = a.get("value") or 0
         # The item's own spend is one of the values the median is taken over, so it is never 0 here.
-        lines = [t("ev_cost_multiple", money=fmt.amount(entry) if fmt.priced else fmt.money(value),
-                   x=f"{value / median:.1f}" if median else "?")]
+        x_text = f"{value / median:.1f}" if median else "?"
+        if fmt.priced and a.get("basis") == "tokens":
+            # Some of the bot's spend has no price: (a) was weighed in tokens, and says so.
+            lines = [t("ev_tokens_multiple", money=fmt.amount(entry), tokens=_tokens(value, t), x=x_text)]
+        else:
+            lines = [t("ev_cost_multiple", money=fmt.amount(entry) if fmt.priced else fmt.money(value), x=x_text)]
         since = clock.day(b["since"]) if b.get("since") else "?"
         lines.append(t("ev_dispatches_reset" if b.get("reset_by_owner") else "ev_dispatches", n=b.get("dispatches", 0), since=since))
         if c.get("met"):

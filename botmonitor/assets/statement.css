@@ -91,6 +91,9 @@ html[data-period="7d"] .s-period[data-period="30d"],html[data-period="30d"] .s-p
 .s-flag .s-wk{grid-column:1;font-size:14px;overflow-wrap:anywhere}
 .s-flag .s-acts{grid-column:2;grid-row:1 / span 2;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:flex-start}
 .s-flag .linkbtn{display:inline-flex;align-items:center;text-decoration:none;font-size:14px}
+/* the copy button names its task ("Copy the command to open task 102"): it wraps instead of widening the card */
+.s-flag .s-acts{min-width:0}
+.s-flag .linkbtn.copy{white-space:normal;max-width:100%;min-width:0;text-align:left;overflow-wrap:anywhere}
 .s-flag .s-ev{grid-column:1 / -1;margin:4px 0 0;padding-left:18px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .s-flag .s-ev li{margin:1px 0}
 .s-flag .copied{position:absolute;left:12px;right:12px;bottom:-6px;transform:translateY(100%);z-index:5;width:auto}

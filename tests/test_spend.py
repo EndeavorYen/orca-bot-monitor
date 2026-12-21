@@ -375,6 +375,67 @@ class LabelPositiveTests(SpendCase):
         config = conf(busy_cost_amount=0.1)
         self.assertEqual(len(labels(self.build(snap, recs, config, windows=wins, commits=Commits()), "7d", "busy_no_progress")), 1)
 
+    def test_busy_with_a_fully_unpriced_item_is_weighed_in_tokens(self):
+        # A price table exists, but item A's model is not on it: its cost is 0, its tokens are not.
+        snap, recs, wins = busy_scenario()
+        recs = [dict(r, model="unknown-model") if r["item"] == "i1" else r for r in recs]
+        m = self.build(snap, recs, windows=wins, commits=Commits())
+        [lab] = labels(m, "7d", "busy_no_progress")
+        self.assertEqual((lab["bot"], lab["item"]), ("b1", "i1"))
+        a = lab["evidence"]["a"]
+        self.assertEqual((a["basis"], a["value"], a["median_per_item"]), ("tokens", 60000, 500))
+        self.assertEqual(a["amount"], spend.DEFAULTS["thresholds"]["busy_tokens"])
+        self.assertEqual(lab["cost"], 0.0)
+        self.assertEqual(lab["unpriced_tokens"], 60000)
+
+    def test_busy_with_a_partly_priced_item_is_weighed_in_tokens(self):
+        snap, recs, wins = busy_scenario()
+        recs = [dict(r, model="unknown-model") if r["dispatch"] == "ctx_a3" else r for r in recs]
+        m = self.build(snap, recs, windows=wins, commits=Commits())
+        [lab] = labels(m, "7d", "busy_no_progress")
+        a = lab["evidence"]["a"]
+        self.assertEqual((a["basis"], a["value"]), ("tokens", 60000))
+        self.assertAlmostEqual(lab["cost"], 0.4, places=6)
+        # Unpriced spend on another item of the bot moves the whole bot to tokens (one median, one unit).
+        snap, recs, wins = busy_scenario()
+        recs = [dict(r, model="unknown-model") if r["item"] == "i2" else r for r in recs]
+        [lab] = labels(self.build(snap, recs, windows=wins, commits=Commits()), "7d", "busy_no_progress")
+        self.assertEqual(lab["evidence"]["a"]["basis"], "tokens")
+        # Fully priced: still weighed in cost.
+        snap, recs, wins = busy_scenario()
+        [lab] = labels(self.build(snap, recs, windows=wins, commits=Commits()), "7d", "busy_no_progress")
+        self.assertEqual(lab["evidence"]["a"]["basis"], "cost")
+
+    def test_busy_by_a_token_amount_when_the_bot_has_one_unpriced_item(self):
+        a = sitem("i1", "in_progress", 100, links=[dlink("ctx_a1", 30, 29), dlink("ctx_a2", 20, 19), dlink("ctx_a3", 10, 9)])
+        wins = {f"ctx_a{k}": window("b1", "i1", 30, 29, WT_A) for k in (1, 2, 3)}
+        snap = mksnap([a], events={"i1": []})
+        small = [rec(9, "b1", "i1", 20000, "ctx_a3", model="unknown-model")]
+        self.assertEqual(labels(self.build(snap, small, windows=wins, commits=Commits()), "7d", "busy_no_progress"), [])
+        big = [rec(9, "b1", "i1", 12_000_000, "ctx_a3", model="unknown-model")]
+        [lab] = labels(self.build(snap, big, windows=wins, commits=Commits()), "7d", "busy_no_progress")
+        self.assertEqual(lab["evidence"]["a"]["basis"], "tokens")
+        config = conf(busy_tokens=10_000)
+        self.assertEqual(len(labels(self.build(snap, small, config, windows=wins, commits=Commits()), "7d", "busy_no_progress")), 1)
+
+    def test_busy_is_never_evaluated_against_a_zero_cost(self):
+        """labels_status says "evaluated" only when (a) really weighed the spend: unpriced tokens never
+        read as a cost of 0 that cannot reach the median."""
+        def variants():
+            yield "priced", lambda r: r
+            yield "item unpriced", lambda r: dict(r, model="unknown-model") if r["item"] == "i1" else r
+            yield "bot unpriced", lambda r: dict(r, model="unknown-model")
+            yield "one message unpriced", lambda r: dict(r, model="unknown-model") if r["dispatch"] == "ctx_a1" else r
+        for name, change in variants():
+            snap, recs, wins = busy_scenario()
+            m = self.build(snap, [change(r) for r in recs], windows=wins, commits=Commits())
+            self.assertEqual(m["labels_status"]["busy_no_progress"], "evaluated", name)
+            [lab] = labels(m, "7d", "busy_no_progress")
+            a = lab["evidence"]["a"]
+            self.assertGreater(a["value"], 0, name)
+            self.assertGreater(a["median_per_item"], 0, name)
+            self.assertEqual(a["basis"], "cost" if name == "priced" else "tokens", name)
+
     def test_done_without_evidence(self):
         d = sitem("i1", "done", 60, 4, links=[dlink("ctx_d1", 30, 29)], doneMeans="Docs published.", closeNote="Done, see chat.")
         snap = mksnap([d], events={"i1": [evt(4, to="done", actor="bot")]})
