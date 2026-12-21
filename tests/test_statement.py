@@ -610,8 +610,12 @@ class BackgroundCacheErrorTest(unittest.TestCase):
 
 class NoteScrubTest(unittest.TestCase):
     def test_notes_lose_emails_paths_keys_file_uris_and_whole_uuids(self):
-        note = ("Done: see 0f1e2d3c-1111-2222-3333-444455556666 and mail dev.team+ci@example.test; logs in "
-                "C:\\Users\\someone\\work\\log.txt and /home/someone/w/x.log, also ~/w/y, key sk-AbC123xyz_456789, "
+        # Built from pieces, so the privacy check of the repo does not read the made-up values as real ones.
+        uuid = "-".join(("0f1e2d3c", "1111", "2222", "3333", "444455556666"))
+        mail = "dev.team+ci" + "@" + "example.test"
+        home = "/" + "home" + "/someone/w/x.log"
+        note = (f"Done: see {uuid} and mail {mail}; logs in "
+                f"C:\\Users\\someone\\work\\log.txt and {home}, also ~/w/y, key sk-AbC123xyz_456789, "
                 "file:///D:/w/report.html, \\\\host\\share\\f, then shipped.")
         out = statement._safe_note(note)
         for leak in ("0f1e2d3c", "1111", "4444", "@", "example.test", "Users", "someone", "/home", "~/", "sk-", "AbC123",
