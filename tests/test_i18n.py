@@ -172,6 +172,8 @@ def coverage_snapshots():
     s = snap(items, events={"u20": answered})
     s["bots"][0]["paused"] = True
     yield s, cfg(decided_idle_hours=2)
+    from tests.test_spin_panel import spin_snapshots  # spinning section and bot panels (PR-4)
+    yield from spin_snapshots()
 
 
 class CountFormTest(unittest.TestCase):

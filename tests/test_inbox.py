@@ -34,12 +34,19 @@ def inbox(page):
 
 
 def status_labels(page):
-    """Distinct status labels and legend items a reader sees on the default view (design §9.1)."""
-    part = inbox(page)
+    """Distinct status labels and legend items a reader has to learn on the default view (design §9.1).
+
+    Everything the page shows before any click: the three card kinds, the five team states, the "Spinning" flag on
+    a team button, and the name of each spin rule in the spinning section. The bot panels are hidden until opened,
+    so they are not counted.
+    """
+    part = inbox(page).split('<div class="scrim"')[0]
     kinds = {k.split(" · ")[0] for k in re.findall(r'<span class="kind">([^<]*)<time', part)}
     states = set(re.findall(r'<span class="st st-[a-z]+">([^<]*)</span>', part))
+    flags = set(re.findall(r'<span class="spinflag"><span aria-hidden="true">🌀</span> ([^<]*)</span>', part))
+    rules = {r.split(" · ")[0] for r in re.findall(r'<span class="r">([^<]*)</span>', part)}
     legends = re.findall(r'class="[^"]*legend', part)
-    return kinds | states, legends
+    return kinds | states | flags | rules, legends
 
 
 class AnswerTest(unittest.TestCase):
@@ -62,7 +69,7 @@ class AnswerTest(unittest.TestCase):
 
     def test_subline_names_the_oldest_wait(self):
         s = snap([item(1, "needs_you", 3), item(2, "needs_you", 30)])
-        self.assertIn("The oldest has waited 30 h. Start at the top.", page_for(s))
+        self.assertIn("The oldest has waited 30 hours. Start at the top.", page_for(s))
         self.assertIn("最久的已經等了 30 小時，從最上面開始。", page_for(s, lang="zh-TW"))
 
 
@@ -158,8 +165,10 @@ class CardTest(unittest.TestCase):
 class FoldTest(unittest.TestCase):
     def test_sections_are_folded(self):
         page = inbox(render_page(analyze(load_demo(), cfg())))
-        for key in ("attention", "done", "team"):
+        for key in ("attention", "done"):
             self.assertRegex(page, rf'<details class="fold" id="sec-{key}"><summary>')
+        # The team is open: one click from a bot to its history (PR-4).
+        self.assertRegex(page, r'<details class="fold" id="sec-team" open><summary>')
         self.assertIn("Keep an eye on (5)", page)
         self.assertIn("Done today (2)", page)
 
@@ -219,23 +228,51 @@ class RedactTest(unittest.TestCase):
                 self.assertNotIn(secret, page, (lang, secret))
 
 
-class ConceptBudgetTest(unittest.TestCase):
-    """Design §9.1: at most 8 distinct status labels and legend items on the default page."""
+# Design §9.1: at most DESIGN_BUDGET distinct status labels and legend items on the default page. The owner raised
+# the budget from 8 to 12 on 2026-12-21 (the "Spinning" flag and the three spin rule names are labels a reader has
+# to learn). Only the owner changes it. The counts below are honest: every label shown by default counts.
+DESIGN_BUDGET = 12
+HONEST_DEMO_COUNT = 10   # the demo: 3 card kinds + 5 team states + the Spinning flag + 1 spin rule name
+HONEST_WORST_CASE = 12   # all three spin rules at once: 3 + 5 + 1 + 3
+BASE_VOCABULARY = 8      # nothing spinning: 3 card kinds + 5 team states
 
-    def test_at_most_eight(self):
+
+class ConceptBudgetTest(unittest.TestCase):
+    """Design §9.1, counted honestly: what a reader has to learn on the default page, spin flag and rule names too."""
+
+    def test_the_demo_shows_ten_labels_within_the_design_budget_of_twelve(self):
         for lang in LANGS:
             labels, legends = status_labels(render_page(analyze(load_demo(), cfg()), lang=lang))
             self.assertEqual(legends, [], lang)
-            self.assertLessEqual(len(labels), 8, (lang, sorted(labels)))
+            self.assertEqual(len(labels), HONEST_DEMO_COUNT, (lang, sorted(labels)))
+            self.assertLessEqual(len(labels), DESIGN_BUDGET, (lang, sorted(labels)))
 
-    def test_the_whole_vocabulary_is_eight(self):
-        # Every label the inbox can show: 3 card kinds + 5 team states.
+    def test_the_whole_vocabulary_is_twelve_in_the_worst_case(self):
+        # Every label the inbox can show: 3 card kinds + 5 team states + the Spinning flag + 3 spin rule names.
         from botmonitor.i18n import STRINGS
         for lang in LANGS:
             t = STRINGS[lang]
             vocab = {t["sig_needs_you"], t["sig_decided_idle"], t["sig_mutual_wait"],
-                     t["st_act"], t["st_warn"], t["st_working"], t["st_waiting"], t["st_idle"]}
-            self.assertEqual(len(vocab), 8, lang)
+                     t["st_act"], t["st_warn"], t["st_working"], t["st_waiting"], t["st_idle"],
+                     t["spin_flag"], t["spin_rule_s1"], t["spin_rule_s2"], t["spin_rule_s3"]}
+            self.assertEqual(len(vocab), HONEST_WORST_CASE, lang)
+            self.assertLessEqual(len(vocab), DESIGN_BUDGET, lang)  # the whole vocabulary fits, with no room to spare
+
+    def test_a_page_with_all_three_rules_counts_the_flag_and_every_rule_name(self):
+        from botmonitor.i18n import STRINGS
+        from tests.test_spin_panel import build, spin_world
+        for lang in LANGS:
+            t = STRINGS[lang]
+            labels, _ = status_labels(build(spin_world(), lang=lang))
+            for key in ("spin_flag", "spin_rule_s1", "spin_rule_s2", "spin_rule_s3"):
+                self.assertIn(t[key], labels, (lang, key))
+            self.assertLessEqual(len(labels), DESIGN_BUDGET, (lang, sorted(labels)))
+
+    def test_nothing_spinning_shows_only_the_base_vocabulary(self):
+        quiet = snap([item(1, "needs_you", 3), item(2, "in_progress", 0.5)])
+        for lang in LANGS:
+            labels, _ = status_labels(page_for(quiet, lang=lang))
+            self.assertLessEqual(len(labels), BASE_VOCABULARY, (lang, sorted(labels)))
 
 
 class ViewsTest(unittest.TestCase):
@@ -456,6 +493,7 @@ class FirstScreenBrowserTest(unittest.TestCase):
                 page = ctx.new_page()
                 page.goto(f"http://127.0.0.1:{port}/en/")
                 page.click("#sec-done > summary")
+                page.click("#sec-team > summary")  # the team is open by default; the reader closes it
                 q = 'button[data-copy="orca bot item show 127"]'  # the question card stays after the next read
                 page.focus(q)
                 page.keyboard.press("Enter")

@@ -36,6 +36,42 @@ class TextCollector(html.parser.HTMLParser):
             self.chunks.append(data)
 
 
+class OutsideSpinCollector(TextCollector):
+    """Visible text of everything except the places that show spinning idle on purpose: the spinning section, the
+    sentence in the answer, the flag on a team button, and the bot panels."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    SPIN = {"spinnote", "spinflag", "botpanel"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.hidden = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.VOID:
+            if not self.hidden:
+                super().handle_starttag(tag, attrs)
+            return
+        a = dict(attrs)
+        spin = a.get("id") == "sec-spin" or bool(self.SPIN & set((a.get("class") or "").split()))
+        self.stack.append(spin)
+        self.hidden += spin
+        if not self.hidden:
+            super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID or not self.stack:
+            return
+        was_hidden = self.hidden
+        self.hidden -= self.stack.pop()
+        if not was_hidden:
+            super().handle_endtag(tag)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            super().handle_data(data)
+
+
 def words(text):
     return set(re.findall(r"[A-Za-z]{3,}", text))
 
@@ -111,13 +147,23 @@ class DemoOutputTests(unittest.TestCase):
             self.assertNotIn(gone, page, gone)
 
     def test_plain_words_in_chinese_page(self):
+        page = self.render("--lang", "zh-TW")
         collector = TextCollector()
-        collector.feed(self.render("--lang", "zh-TW"))
+        collector.feed(page)
         text = "\n".join(collector.chunks)
-        for word in ("worker", "dispatch", "precheck", "item", "空轉", "動靜", "放著沒動", "等太久", "排程失敗"):
+        for word in ("worker", "dispatch", "precheck", "item", "動靜", "放著沒動", "等太久", "排程失敗"):
             self.assertNotIn(word, text, word)
-        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解除卡住", "回答", "歷史"):
+        for phrase in ("有 3 件事要你處理", "要留意（5）", "今天完成（2）", "團隊", "催一下", "解除卡住", "回答", "時間軸"):
             self.assertIn(phrase, text, phrase)
+        # "空轉" is the owner's own word for spinning idle. It belongs in the spinning section, the sentence under the
+        # answer, the flag on a team button and the bot panels, and nowhere else (not in the cards, the lists, the
+        # footer, the header, Office or the timeline).
+        self.assertIn("空轉", text)
+        outside = OutsideSpinCollector()
+        outside.feed(page)
+        rest = "\n".join(outside.chunks)
+        self.assertNotIn("空轉", rest)
+        self.assertIn("要你處理", rest)  # the collector still reads the rest of the page
 
     def test_cards_list_what_needs_you_oldest_first(self):
         page = self.render()
